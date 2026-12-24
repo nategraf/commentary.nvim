@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+- Comment input and comment views open beside the commented text instead of over it when lines wrap, carry virtual lines, or are concealed.
+- Comment views no longer open above the cursor just because the line number exceeds the window height.
+
 ### Changed
 - Comment input sizing uses rendered screen lines and reserves wrap-boundary cursor space, preventing text from disappearing while typing.
 - Thread pickers share collection and sorting preparation across Telescope, fzf-lua, and quickfix.

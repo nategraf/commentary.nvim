@@ -21,6 +21,57 @@ local function enable_wrapped_navigation(buf)
   })
 end
 
+--- Place a window beside a range of lines without covering it. Buffer line
+--- numbers are not screen rows: lines wrap, carry virtual lines, or are hidden.
+---@param win integer Source window
+---@param first integer First line of the range, 1-based
+---@param last integer Last line of the range, 1-based
+---@param height integer Total height of the new window, including its border
+---@return integer row Row relative to the source window, 0-based
+local function row_beside(win, first, last, height)
+  local info = vim.fn.getwininfo(win)[1]
+  local win_top = info.winrow + info.winbar
+  local count = vim.api.nvim_buf_line_count(vim.api.nvim_win_get_buf(win))
+  last = math.min(last, count)
+
+  local function screen_row(line)
+    -- A hidden line has no row of its own; it belongs to the text above it.
+    for candidate = line, math.max(info.topline, 1), -1 do
+      local row = vim.fn.screenpos(win, candidate, 1).row
+      if row > 0 then
+        return row
+      end
+    end
+  end
+
+  -- Virtual lines below a line are reported with the next visible line.
+  local function rows_through_end()
+    local from = { start_row = last - 1, start_vcol = 0 }
+    for line = last + 1, count do
+      local range = vim.tbl_extend("force", from, { end_row = line - 1 })
+      local whole = vim.api.nvim_win_text_height(win, range).all
+      local before = vim.api.nvim_win_text_height(win, vim.tbl_extend("force", range, { end_vcol = 0 })).all
+      if whole > before then
+        return before
+      end
+    end
+    return vim.api.nvim_win_text_height(win, from).all
+  end
+
+  local top = (screen_row(first) or win_top) - win_top
+  local bottom = (screen_row(last) or win_top) - win_top + rows_through_end()
+  if bottom + height <= info.height - info.winbar then
+    return bottom
+  elseif top >= height then
+    return top - height
+  end
+  return math.max(0, info.height - info.winbar - height)
+end
+
+local function border_rows(border)
+  return (border == nil or border == "none" or border == "") and 0 or 2
+end
+
 local function setup_file_navigation(buf, comment_win)
   local function open_file_in_split()
     local opened, err = pcall(vim.cmd, "wincmd f")
@@ -256,8 +307,6 @@ function M.show_comment_input(callback, context, title, initial_text)
   -- Get cursor and window info
   local win_id = vim.api.nvim_get_current_win()
   local cursor = vim.api.nvim_win_get_cursor(win_id)
-  local win_height = vim.api.nvim_win_get_height(win_id)
-  local win_row = vim.fn.winline()
 
   -- Get selection range to position below it
   local mode = vim.fn.mode()
@@ -276,19 +325,13 @@ function M.show_comment_input(callback, context, title, initial_text)
   local width = conf.width
   local height = current_height
 
-  -- Calculate absolute position
-  local screen_row = win_row + (target_line - cursor[1]) + 1 -- +1 for basic UI (less space needed)
-
-  -- Adjust if popup would go off screen
-  if screen_row + height > win_height then
-    -- Show above the selection instead
-    screen_row = win_row + (target_line - cursor[1]) - height - 1
-  end
+  local first_line = context and context.line_start or target_line
+  local row = row_beside(win_id, first_line, target_line, height + border_rows(conf.border))
 
   -- Create window
   win = vim.api.nvim_open_win(buf, true, {
     relative = "win",
-    row = screen_row - 1, -- Convert to 0-indexed
+    row = row,
     col = vim.fn.wincol() - 1,
     width = width,
     height = height,
@@ -633,21 +676,13 @@ function M.show_comment_list(comments, opts)
     data = { buf = buf },
   })
 
-  -- Get cursor position
-  local cursor = vim.api.nvim_win_get_cursor(0)
-  local win_height = vim.api.nvim_win_get_height(0)
-
-  -- Calculate position
-  local row_offset = 1
-  if cursor[1] + height + row_offset > win_height then
-    row_offset = -(height + 1)
-  end
+  local line = vim.api.nvim_win_get_cursor(0)[1]
 
   -- Create window
   local window_config = opts or {
-    relative = "cursor",
-    row = row_offset,
-    col = 0,
+    relative = "win",
+    row = row_beside(vim.api.nvim_get_current_win(), line, line, height + 2),
+    col = vim.fn.wincol() - 1,
     width = width,
     height = height,
     style = "minimal",

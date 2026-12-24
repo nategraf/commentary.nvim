@@ -382,4 +382,84 @@ T["comment view actions target the threaded comment under the cursor"] = functio
   end
 end
 
+-- Screen rows occupied by a floating window, border included.
+local function float_rows(win)
+  local top = vim.api.nvim_win_get_position(win)[1] + 1
+  return top, top + vim.api.nvim_win_get_height(win) + 1
+end
+
+local function with_source(lines, setup, check)
+  for _, win in ipairs(vim.api.nvim_tabpage_list_wins(0)) do
+    if vim.api.nvim_win_get_config(win).relative == "" then vim.api.nvim_set_current_win(win); break end
+  end
+  local source_win = vim.api.nvim_get_current_win()
+  local previous = vim.api.nvim_get_current_buf()
+  local buf = vim.api.nvim_create_buf(false, true)
+  vim.api.nvim_win_set_buf(source_win, buf)
+  vim.api.nvim_buf_set_lines(buf, 0, -1, false, lines)
+  vim.wo[source_win].wrap = true
+  setup(buf, source_win)
+  vim.cmd("redraw")
+  local ok, err = pcall(check, source_win)
+  for _, win in ipairs(vim.api.nvim_tabpage_list_wins(0)) do
+    if vim.api.nvim_win_get_config(win).relative ~= "" then vim.api.nvim_win_close(win, true) end
+  end
+  vim.cmd("stopinsert")
+  vim.api.nvim_win_set_buf(source_win, previous)
+  vim.api.nvim_buf_delete(buf, { force = true })
+  if not ok then error(err, 0) end
+end
+
+T["comment input opens below every screen row of a wrapped line"] = function()
+  with_source({ string.rep("word ", 60), "next" }, function() vim.api.nvim_win_set_cursor(0, { 1, 0 }) end, function(source)
+    local last = vim.fn.screenpos(source, 1, 299).row
+    ui.show_comment_input(function() end, { line_start = 1, line_end = 1 })
+    MiniTest.expect.equality((float_rows(vim.api.nvim_get_current_win())), last + 1)
+  end)
+end
+
+T["comment input opens below virtual lines and concealed lines of the commented text"] = function()
+  with_source({ "before", "block", "hidden", "after" }, function(buf, win)
+    local ns = vim.api.nvim_create_namespace("commentary_test")
+    vim.wo[win].conceallevel = 2
+    vim.api.nvim_buf_set_extmark(buf, ns, 1, 0, { virt_lines = { { { "one" } }, { { "two" } }, { { "three" } } } })
+    if vim.fn.has("nvim-0.11") == 1 then
+      vim.api.nvim_buf_set_extmark(buf, ns, 2, 0, { conceal_lines = "" })
+    end
+    vim.api.nvim_win_set_cursor(win, { 2, 0 })
+  end, function(source)
+    local after = vim.fn.screenpos(source, 4, 1).row
+    ui.show_comment_input(function() end, { line_start = 2, line_end = 2 })
+    local top = float_rows(vim.api.nvim_get_current_win())
+    MiniTest.expect.equality(top, vim.fn.has("nvim-0.11") == 1 and after or after - 1)
+  end)
+end
+
+T["comment view opens below the cursor whenever the screen has room"] = function()
+  local lines = {}
+  for line = 1, 200 do lines[line] = "line " .. line end
+  with_source(lines, function(_, win)
+    vim.api.nvim_win_set_cursor(win, { 150, 0 })
+    vim.cmd("normal! zt")
+  end, function(source)
+    local row = vim.fn.screenpos(source, 150, 1).row
+    ui.show_comment_list({ comment("placement", "Short", 1) })
+    MiniTest.expect.equality((float_rows(vim.api.nvim_get_current_win())), row + 1)
+  end)
+end
+
+T["comment windows open above the text when there is no room below"] = function()
+  local lines = {}
+  for line = 1, 200 do lines[line] = "line " .. line end
+  with_source(lines, function(_, win)
+    vim.api.nvim_win_set_cursor(win, { 150, 0 })
+    vim.cmd("normal! zb")
+  end, function(source)
+    local row = vim.fn.screenpos(source, 150, 1).row
+    ui.show_comment_input(function() end, { line_start = 150, line_end = 150 })
+    local _, bottom = float_rows(vim.api.nvim_get_current_win())
+    MiniTest.expect.equality(bottom, row - 1)
+  end)
+end
+
 return T
