@@ -8,6 +8,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Fixed
+- A relative storage directory resolves from the project root even when it already exists, so candidate searches skip review files.
 - Comment input and comment views open beside the commented text instead of over it when lines wrap, carry virtual lines, or are concealed.
 - Comment views no longer open above the cursor just because the line number exceeds the window height.
 

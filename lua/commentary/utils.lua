@@ -200,7 +200,7 @@ function M.get_storage_dir(dir)
   local expanded_dir = vim.fn.expand(dir)
 
   -- Check if it's an absolute path
-  if vim.fn.isdirectory(expanded_dir) == 1 or expanded_dir:match("^/") or expanded_dir:match("^~") then
+  if expanded_dir:match("^/") or expanded_dir:match("^~") or expanded_dir:match("^%a:[/\\]") then
     -- Absolute path, use as-is
     return expanded_dir
   else
