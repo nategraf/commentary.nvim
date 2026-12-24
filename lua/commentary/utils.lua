@@ -109,6 +109,46 @@ function M.get_visual_range()
   return start_line, start_col, end_line, end_col
 end
 
+--- Whether a line has no screen row of its own, because another plugin hides
+--- it (conceal_lines). screenpos() reports the next visible row for such a
+--- line, not 0.
+---@param win integer
+---@param line integer 1-based
+---@return boolean
+function M.is_line_hidden(win, line)
+  local height = vim.api.nvim_win_text_height(win, { start_row = line - 1, end_row = line - 1 })
+  return height.all - height.fill == 0
+end
+
+--- The last line that a cursor on `line` stands for: hidden lines below it
+--- belong to the visible line, for example the source of a drawn diagram.
+---@param win integer
+---@param line integer 1-based
+---@return integer
+function M.last_line_at(win, line)
+  if vim.wo[win].conceallevel == 0 then
+    return line
+  end
+  local count = vim.api.nvim_buf_line_count(vim.api.nvim_win_get_buf(win))
+  while line < count and M.is_line_hidden(win, line + 1) do
+    line = line + 1
+  end
+  return line
+end
+
+--- The visible line that stands for a line.
+---@param win integer
+---@param line integer 1-based
+---@return integer
+function M.visible_line(win, line)
+  if vim.wo[win].conceallevel > 0 then
+    while line > 1 and M.is_line_hidden(win, line) do
+      line = line - 1
+    end
+  end
+  return line
+end
+
 --- Get the current selection context
 ---@param context_lines number? Number of context lines
 ---@return table
@@ -134,7 +174,7 @@ function M.get_selection_context(context_lines)
     -- Normal mode
     local row = vim.api.nvim_win_get_cursor(0)[1]
     context.line_start = math.max(1, row - context_lines)
-    context.line_end = row + context_lines
+    context.line_end = M.last_line_at(0, row) + context_lines
     context.start_col = 0
   end
 

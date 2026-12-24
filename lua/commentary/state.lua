@@ -434,11 +434,13 @@ end
 ---@param file string
 ---@param line number
 ---@return table[]
-function M.get_comments_at_location(file, line)
+---@param last integer? Last line, when the location covers more than one
+function M.get_comments_at_location(file, line, last)
+  last = last or line
   local results = {}
   local anchor = require("commentary.anchor")
   for _, comment in ipairs(M.get_comments()) do
-    if anchor.is_attached(comment) and comment.file == file and line >= comment.line_start and line <= comment.line_end then
+    if anchor.is_attached(comment) and comment.file == file and last >= comment.line_start and line <= comment.line_end then
       table.insert(results, comment)
     end
   end

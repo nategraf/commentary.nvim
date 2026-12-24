@@ -79,4 +79,30 @@ T["navigation defaults use the review bracket bindings"] = function()
   MiniTest.expect.equality(config.get("keymaps.next_comment.key"), "]r")
 end
 
+T["hidden lines belong to the visible line above them"] = function()
+  if vim.fn.has("nvim-0.11") == 0 then
+    MiniTest.skip("conceal_lines needs Neovim 0.11")
+  end
+  local win = vim.api.nvim_get_current_win()
+  local previous = vim.wo[win].conceallevel
+  vim.wo[win].conceallevel = 2
+  local ns = vim.api.nvim_create_namespace("commentary_navigation_test")
+  vim.api.nvim_buf_set_extmark(bufnr, ns, 3, 0, { end_row = 4, conceal_lines = "" })
+  local file = utils.normalize_path(vim.api.nvim_buf_get_name(bufnr))
+  state.add_comment({ file = file, line_start = 5, line_end = 5, comment = "hidden" })
+  state.add_comment({ file = file, line_start = 7, line_end = 7, comment = "later" })
+
+  vim.api.nvim_win_set_cursor(win, { 1, 0 })
+  review.next_comment()
+  MiniTest.expect.equality(vim.api.nvim_win_get_cursor(win)[1], 3)
+  MiniTest.expect.equality(#state.get_comments_at_location(file, 3, utils.last_line_at(win, 3)), 1)
+  review.next_comment()
+  MiniTest.expect.equality(vim.api.nvim_win_get_cursor(win)[1], 7)
+
+  vim.api.nvim_win_set_cursor(win, { 3, 0 })
+  local context = utils.get_selection_context()
+  MiniTest.expect.equality({ context.line_start, context.line_end }, { 3, 5 })
+  vim.wo[win].conceallevel = previous
+end
+
 return T

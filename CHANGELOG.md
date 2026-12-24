@@ -7,7 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+- `ui.margin` shows whole threads beside the text, level with the lines they are about. In narrow windows they move below the text, to the end of the line, or into a popup for the current line.
+
 ### Fixed
+- Comments on lines hidden by another plugin, such as the source of a drawn diagram, can be reached, opened, and edited from the visible line; commenting there covers the whole hidden block.
 - A relative storage directory resolves from the project root even when it already exists, so candidate searches skip review files.
 - Comment input and comment views open beside the commented text instead of over it when lines wrap, carry virtual lines, or are concealed.
 - Comment views no longer open above the cursor just because the line number exceeds the window height.

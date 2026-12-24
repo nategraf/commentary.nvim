@@ -4,6 +4,7 @@ local state = require("commentary.state")
 local utils = require("commentary.utils")
 local ui = require("commentary.ui")
 local anchor = require("commentary.anchor")
+local margin = require("commentary.margin")
 
 -- Create namespaces once at module load
 local ns_virtual_text = vim.api.nvim_create_namespace("CommentaryVirtualText")
@@ -105,9 +106,21 @@ function M.update_indicators(comments)
     if config.get("ui.signs.enabled") then
       add_signs(bufnr, buf_comments)
     end
-    if config.get("ui.virtual_text.enabled") then
+    if config.get("ui.virtual_text.enabled") and not margin.enabled() then
       add_virtual_text(bufnr, buf_comments)
     end
+  end
+  margin.refresh(comments_by_buf)
+end
+
+--- Show or hide the end-of-line text of one buffer
+---@param bufnr number
+---@param comments table[]
+---@param visible boolean
+function M.update_virtual_text(bufnr, comments, visible)
+  vim.api.nvim_buf_clear_namespace(bufnr, ns_virtual_text, 0, -1)
+  if visible then
+    add_virtual_text(bufnr, comments)
   end
 end
 

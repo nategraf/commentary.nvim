@@ -40,6 +40,16 @@ local defaults = {
       prefix = " 󰆉 ",
       hl = "CommentaryVirtualText",
     },
+    -- Comments beside the text, level with the lines they are about
+    margin = {
+      enabled = false,
+      width = 34,
+      -- The margin is only shown when the text keeps at least this many columns
+      min_text_width = 80,
+      -- What to show when it does not fit: 'below' (under the text), 'eol'
+      -- (one shortened line), or 'cursor' (a popup for the current line)
+      narrow = "below",
+    },
   },
   -- Output settings
   output = {
@@ -181,9 +191,18 @@ function M.setup(opts)
     error("integrations.thread_sort must be 'activity', 'file', or a comparator function")
   end
 
+  local narrow = { below = true, eol = true, cursor = true }
+  if not narrow[vim.tbl_get(config, "ui", "margin", "narrow")] then
+    error("ui.margin.narrow must be 'below', 'eol', or 'cursor'")
+  end
+
   -- Create highlight groups
   vim.api.nvim_set_hl(0, "CommentarySign", { link = "Comment", default = true })
   vim.api.nvim_set_hl(0, "CommentaryVirtualText", { link = "Comment", default = true })
+  vim.api.nvim_set_hl(0, "CommentaryMargin", { link = "Normal", default = true })
+  vim.api.nvim_set_hl(0, "CommentaryMarginMeta", { link = "Comment", default = true })
+  vim.api.nvim_set_hl(0, "CommentaryMarginBar", { link = "Comment", default = true })
+  vim.api.nvim_set_hl(0, "CommentaryMarginActive", { link = "WarningMsg", default = true })
 end
 
 --- Get configuration value

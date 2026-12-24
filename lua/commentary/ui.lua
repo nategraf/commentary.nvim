@@ -1,5 +1,7 @@
 local M = {}
 
+local utils = require("commentary.utils")
+
 local config = require("commentary.config")
 
 M._confirm_unsaved_close = function()
@@ -37,7 +39,7 @@ local function row_beside(win, first, last, height)
   local function screen_row(line)
     -- A hidden line has no row of its own; it belongs to the text above it.
     for candidate = line, math.max(info.topline, 1), -1 do
-      local row = vim.fn.screenpos(win, candidate, 1).row
+      local row = utils.is_line_hidden(win, candidate) and 0 or vim.fn.screenpos(win, candidate, 1).row
       if row > 0 then
         return row
       end
@@ -67,6 +69,8 @@ local function row_beside(win, first, last, height)
   end
   return math.max(0, info.height - info.winbar - height)
 end
+
+M._row_beside = row_beside
 
 local function border_rows(border)
   return (border == nil or border == "none" or border == "") and 0 or 2

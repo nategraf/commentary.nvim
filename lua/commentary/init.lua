@@ -13,6 +13,7 @@ function M.setup(opts)
   config.setup(opts or {})
   state.init(true)
   require("commentary.notification").setup()
+  require("commentary.margin").setup()
 
   -- Create commands
   vim.api.nvim_create_user_command("CommentaryClear", function()
@@ -233,6 +234,17 @@ local function jump_comment(direction)
     return false
   end
 
+  -- The cursor cannot rest on a hidden line; go to the visible one above it.
+  local seen, visible = {}, {}
+  for _, line in ipairs(lines) do
+    line = utils.visible_line(0, line)
+    if not seen[line] then
+      seen[line] = true
+      table.insert(visible, line)
+    end
+  end
+  lines = visible
+
   local row = vim.api.nvim_win_get_cursor(0)[1]
   local index = nil
   if direction > 0 then
@@ -370,7 +382,7 @@ function M.show_comment_at_cursor(split)
   local row = vim.api.nvim_win_get_cursor(0)[1]
 
   -- Find comments for current line
-  local line_comments = state.get_comments_at_location(file, row)
+  local line_comments = state.get_comments_at_location(file, row, utils.last_line_at(0, row))
 
   if #line_comments == 0 then
     return
@@ -529,7 +541,7 @@ function M.reply_to_comment_at_cursor()
   local row = vim.api.nvim_win_get_cursor(0)[1]
 
   -- Find comments for current line
-  local line_comments = state.get_comments_at_location(file, row)
+  local line_comments = state.get_comments_at_location(file, row, utils.last_line_at(0, row))
 
   if #line_comments == 0 then
     vim.notify("No comment at cursor position", vim.log.levels.WARN)
@@ -656,7 +668,7 @@ function M.edit_comment_at_cursor()
   local bufnr = vim.api.nvim_get_current_buf()
   local file = utils.normalize_path(vim.api.nvim_buf_get_name(bufnr))
   local row = vim.api.nvim_win_get_cursor(0)[1]
-  local line_comments = state.get_comments_at_location(file, row)
+  local line_comments = state.get_comments_at_location(file, row, utils.last_line_at(0, row))
 
   if #line_comments == 0 then
     vim.notify("No comment at cursor position", vim.log.levels.WARN)
@@ -713,7 +725,7 @@ function M.delete_comment_at_cursor()
   local row = vim.api.nvim_win_get_cursor(0)[1]
 
   -- Find comments for current line
-  local line_comments = state.get_comments_at_location(file, row)
+  local line_comments = state.get_comments_at_location(file, row, utils.last_line_at(0, row))
 
   if #line_comments == 0 then
     vim.notify("No comment at cursor position", vim.log.levels.WARN)
