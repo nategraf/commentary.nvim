@@ -2,7 +2,7 @@
 ---
 --- The margin is a narrow window to the right of the source window. When the
 --- source window is too narrow to give up that space, comments fall back to
---- `ui.margin.narrow`: "below", "eol", or "cursor".
+--- `ui.margin.narrow`: "eol", "below", or "cursor".
 local M = {}
 
 local ns_margin = vim.api.nvim_create_namespace("CommentaryMargin")
@@ -334,6 +334,12 @@ local function draw()
     end
     return
   end
+  -- Lines may have moved since the last sync. Follow the text, and leave it to
+  -- the sync to decide whether a comment lost its line.
+  local anchor = require("commentary.anchor")
+  for buf, comments in pairs(snapshot) do
+    snapshot[buf] = anchor.current_positions(comments)
+  end
   for _, buf in ipairs(vim.api.nvim_list_bufs()) do
     if vim.api.nvim_buf_is_loaded(buf) then
       vim.api.nvim_buf_clear_namespace(buf, ns_below, 0, -1)
@@ -353,7 +359,9 @@ local function draw()
           draw_float(win, threads)
         end
       end
-      require("commentary.comment").update_virtual_text(buf, snapshot[buf] or {}, not margin and options().narrow == "eol")
+      local comment = require("commentary.comment")
+      comment.update_virtual_text(buf, snapshot[buf] or {}, not margin and options().narrow == "eol", win)
+      comment.update_signs(buf, snapshot[buf] or {}, win)
     end
   end
 end
@@ -377,7 +385,17 @@ function M.setup()
     return
   end
   vim.api.nvim_create_autocmd(
-    { "WinScrolled", "WinResized", "VimResized", "CursorMoved", "BufWinEnter", "WinClosed", "TabEnter" },
+    {
+      "WinScrolled",
+      "WinResized",
+      "VimResized",
+      "CursorMoved",
+      "TextChanged",
+      "TextChangedI",
+      "BufWinEnter",
+      "WinClosed",
+      "TabEnter",
+    },
     { group = group, callback = function() M.refresh() end, desc = "Redraw margin comments" }
   )
   -- Without this, :q on the source window would leave its margin behind.

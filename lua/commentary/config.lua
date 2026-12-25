@@ -46,9 +46,10 @@ local defaults = {
       width = 34,
       -- The margin is only shown when the text keeps at least this many columns
       min_text_width = 80,
-      -- What to show when it does not fit: 'below' (under the text), 'eol'
-      -- (one shortened line), or 'cursor' (a popup for the current line)
-      narrow = "below",
+      -- What to show when it does not fit: 'eol' (one shortened line),
+      -- 'below' (whole threads under the text, which adds lines), or 'cursor'
+      -- (a popup for the current line)
+      narrow = "eol",
     },
   },
   -- Output settings

@@ -132,7 +132,7 @@ require('commentary').setup({
       enabled = false,
       width = 34,
       min_text_width = 80, -- hide the margin when the text would get narrower
-      narrow = 'below', -- then show comments 'below' the text, at 'eol', or in a popup at the 'cursor'
+      narrow = 'eol', -- then show comments at 'eol', 'below' the text, or in a popup at the 'cursor'
     },
   },
   -- Output settings

@@ -117,10 +117,21 @@ end
 ---@param bufnr number
 ---@param comments table[]
 ---@param visible boolean
-function M.update_virtual_text(bufnr, comments, visible)
+---@param win integer? Window to fit the text into
+function M.update_virtual_text(bufnr, comments, visible, win)
   vim.api.nvim_buf_clear_namespace(bufnr, ns_virtual_text, 0, -1)
   if visible then
-    add_virtual_text(bufnr, comments)
+    add_virtual_text(bufnr, comments, win)
+  end
+end
+
+--- Move signs when a line became hidden or visible since they were placed
+---@param bufnr number
+---@param comments table[]
+---@param win integer
+function M.update_signs(bufnr, comments, win)
+  if require("commentary.config").get("ui.signs.enabled") then
+    add_signs(bufnr, comments, win)
   end
 end
 
@@ -149,11 +160,9 @@ end
 --- Add signs to buffer
 ---@param bufnr number
 ---@param comments table[]
-add_signs = function(bufnr, comments)
+---@param win integer? Window that shows the buffer
+add_signs = function(bufnr, comments, win)
   local config = require("commentary.config").get("ui.signs")
-
-  -- Remove existing signs first
-  vim.fn.sign_unplace("CommentarySigns", { buffer = bufnr })
 
   vim.fn.sign_define("CommentaryComment", {
     text = config.text,
@@ -162,23 +171,65 @@ add_signs = function(bufnr, comments)
     numhl = config.numhl,
   })
 
+  win = win or vim.fn.bufwinid(bufnr)
   local lines = {}
   local line_count = vim.api.nvim_buf_line_count(bufnr)
   for _, comment in ipairs(comments) do
     for line = math.max(1, comment.line_start), math.min(comment.line_end, line_count) do
-      lines[line] = true
+      -- A sign on a hidden line would not show.
+      lines[win ~= -1 and utils.visible_line(win, line) or line] = true
     end
   end
 
+  local placed = vim.fn.sign_getplaced(bufnr, { group = "CommentarySigns" })[1].signs
+  local current = {}
+  for _, sign in ipairs(placed) do
+    current[sign.lnum] = true
+  end
+  if #placed == vim.tbl_count(current) and vim.deep_equal(current, lines) then
+    return
+  end
+  vim.fn.sign_unplace("CommentarySigns", { buffer = bufnr })
   for line in pairs(lines) do
     vim.fn.sign_place(0, "CommentarySigns", "CommentaryComment", bufnr, { lnum = line, priority = 100 })
   end
 end
 
+--- Shorten end-of-line text to the space after a line
+---@param win integer
+---@param line integer
+---@param text string
+---@param prefix string
+---@return string text Empty when not even the prefix fits
+local function fit(win, line, text, prefix)
+  local bufnr = vim.api.nvim_win_get_buf(win)
+  local length = #(vim.api.nvim_buf_get_lines(bufnr, line - 1, line, false)[1] or "")
+  local position = vim.fn.screenpos(win, line, math.max(1, length))
+  if position.row == 0 then
+    return text -- Out of view; fitted when it scrolls in.
+  end
+  local info = vim.fn.getwininfo(win)[1]
+  -- Neovim leaves one blank column before end-of-line text.
+  local room = info.wincol + info.width - 1 - position.endcol - 1
+  if vim.fn.strdisplaywidth(text) <= room then
+    return text
+  end
+  local icon = vim.trim(prefix) ~= "" and prefix or ""
+  if room < vim.fn.strdisplaywidth(icon) + 6 then
+    return vim.fn.strdisplaywidth(icon) <= room and icon or ""
+  end
+  while vim.fn.strdisplaywidth(text) > room - 1 do
+    text = vim.fn.strcharpart(text, 0, vim.fn.strchars(text) - 1)
+  end
+  return text:gsub("%s+$", "") .. "…"
+end
+
 --- Add virtual text to buffer
 ---@param bufnr number
 ---@param comments table[]
-add_virtual_text = function(bufnr, comments)
+---@param win integer? Fit the text into this window
+add_virtual_text = function(bufnr, comments, win)
+  local shown_in = win or vim.fn.bufwinid(bufnr)
   local config = require("commentary.config").get("ui.virtual_text")
 
   -- Group comments by line and thread for virtual text
@@ -186,6 +237,9 @@ add_virtual_text = function(bufnr, comments)
   for _, comment in ipairs(comments) do
     -- Only show on first line of range
     local line = comment.line_start
+    if shown_in ~= -1 and line <= vim.api.nvim_buf_line_count(bufnr) then
+      line = utils.visible_line(shown_in, line)
+    end
     if not threads_by_line[line] then
       threads_by_line[line] = {}
     end
@@ -229,7 +283,10 @@ add_virtual_text = function(bufnr, comments)
     -- Ensure buffer is loaded and line is valid
     if text ~= "" and vim.api.nvim_buf_is_loaded(bufnr) then
       local line_count = vim.api.nvim_buf_line_count(bufnr)
-      if line <= line_count then
+      if win and line <= line_count then
+        text = fit(win, line, text, config.prefix)
+      end
+      if line <= line_count and text ~= "" then
         pcall(vim.api.nvim_buf_set_extmark, bufnr, ns_virtual_text, line - 1, 0, {
           virt_text = { { text, highlight } },
           virt_text_pos = "eol",

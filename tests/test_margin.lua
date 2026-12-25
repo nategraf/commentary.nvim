@@ -96,7 +96,7 @@ T["comments on hidden lines sit with the visible text above them"] = function()
 end
 
 T["the margin gives way in a narrow window and returns in a wide one"] = function()
-  local source, buf = open({ "one", "two" }, { { 1, "A comment" } })
+  local source, buf = open({ "one", "two" }, { { 1, "A comment" } }, { narrow = "below" })
   MiniTest.expect.equality(margin_lines(source) ~= nil, true)
   vim.o.columns = 90
   vim.api.nvim_exec_autocmds("VimResized", {})
@@ -108,6 +108,82 @@ T["the margin gives way in a narrow window and returns in a wide one"] = functio
   vim.wait(60)
   MiniTest.expect.equality(margin_lines(source) ~= nil, true)
   MiniTest.expect.equality(#virtual_lines(buf), 0)
+end
+
+local function end_of_line_text(buf)
+  local text = {}
+  for _, mark in ipairs(vim.api.nvim_buf_get_extmarks(buf, -1, 0, -1, { details = true })) do
+    if mark[4].virt_text and mark[4].virt_text_pos == "eol" then
+      text[mark[2] + 1] = mark[4].virt_text[1][1]
+    end
+  end
+  return text
+end
+
+T["narrow windows show one fitted line and add none"] = function()
+  vim.o.columns = 60
+  local long = "This comment is longer than the space that is left"
+  local source, buf = open({
+    "short",
+    string.rep("x", 40),
+    string.rep("x", 58),
+  }, { { 1, "Fits" }, { 2, long }, { 3, long } })
+  local text = end_of_line_text(buf)
+  MiniTest.expect.equality(margin_lines(source), nil)
+  MiniTest.expect.equality(#virtual_lines(buf), 0)
+  MiniTest.expect.equality(text[1]:match("Fits$"), "Fits")
+  MiniTest.expect.equality(text[2]:match("…$"), "…")
+  local used = vim.fn.getwininfo(source)[1].textoff + 40 + 1 + vim.fn.strdisplaywidth(text[2])
+  MiniTest.expect.equality(used <= 60, true)
+  MiniTest.expect.equality(text[3], nil)
+end
+
+T["end-of-line text is fitted again after scrolling and typing"] = function()
+  vim.o.columns = 60
+  local lines = {}
+  for i = 1, 100 do
+    lines[i] = "line " .. i
+  end
+  lines[90] = string.rep("x", 40)
+  local source, buf = open(lines, { { 90, "This comment is longer than the space that is left" } })
+  vim.api.nvim_win_set_cursor(source, { 90, 0 })
+  vim.cmd("redraw")
+  vim.api.nvim_exec_autocmds("WinScrolled", { pattern = tostring(source) })
+  vim.wait(60)
+  local before = end_of_line_text(buf)[90]
+  MiniTest.expect.equality(before:match("…$"), "…")
+  vim.api.nvim_buf_set_lines(buf, 89, 90, false, { string.rep("x", 30) })
+  vim.api.nvim_exec_autocmds("TextChangedI", { buffer = buf })
+  vim.wait(60)
+  local after = end_of_line_text(buf)[90]
+  MiniTest.expect.equality(vim.fn.strdisplaywidth(after) > vim.fn.strdisplaywidth(before), true)
+end
+
+T["comments follow their line before the next sync"] = function()
+  vim.o.columns = 60
+  local source, buf = open({ "one", "two", "three" }, { { 2, "About two" } })
+  vim.api.nvim_buf_set_lines(buf, 0, 0, false, { "new", "new" })
+  vim.api.nvim_exec_autocmds("TextChangedI", { buffer = buf })
+  vim.wait(60)
+  MiniTest.expect.equality(vim.tbl_keys(end_of_line_text(buf)), { 4 })
+  local signs = vim.fn.sign_getplaced(buf, { group = "CommentarySigns" })[1].signs
+  MiniTest.expect.equality(vim.tbl_map(function(sign) return sign.lnum end, signs), { 4 })
+end
+
+T["comments and signs on hidden lines show on the visible line"] = function()
+  if vim.fn.has("nvim-0.11") == 0 then
+    MiniTest.skip("conceal_lines needs Neovim 0.11")
+  end
+  vim.o.columns = 60
+  local source, buf = open({ "one", "block", "hidden", "four" }, { { 3, "About it" } })
+  vim.wo[source].conceallevel = 2
+  local ns = vim.api.nvim_create_namespace("commentary_margin_test")
+  vim.api.nvim_buf_set_extmark(buf, ns, 2, 0, { conceal_lines = "" })
+  margin.refresh()
+  vim.wait(60)
+  MiniTest.expect.equality(end_of_line_text(buf)[2]:match("About it$"), "About it")
+  local signs = vim.fn.sign_getplaced(buf, { group = "CommentarySigns" })[1].signs
+  MiniTest.expect.equality(vim.tbl_map(function(sign) return sign.lnum end, signs), { 2 })
 end
 
 T["crowded comments are shortened except the one under the cursor"] = function()
