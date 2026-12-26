@@ -9,7 +9,7 @@ local config = require("commentary.config")
 function M.format_view(comments)
   local lines, owners, threads, order = {}, {}, {}, {}
   for _, comment in ipairs(comments) do
-    local id = comment.thread_id or comment.id
+    local id = require("commentary.thread").key(comment)
     if not threads[id] then
       threads[id] = {}
       order[#order + 1] = id
@@ -163,7 +163,7 @@ function M.format_single(comment, opts)
     -- Header with file and line info
     table.insert(
       lines,
-      string.format("%s## %s:%d-%d%s", colors.header, comment.file, comment.line_start, comment.line_end, colors.reset)
+      string.format("%s## %s:%d-%d%s", colors.header, require("commentary.utils").display_file(comment), comment.line_start, comment.line_end, colors.reset)
     )
     table.insert(lines, "")
   end

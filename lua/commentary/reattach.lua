@@ -1,12 +1,13 @@
 local M = {}
 local state = require("commentary.state")
 local utils = require("commentary.utils")
+local workspace = require("commentary.workspace")
 local runtime = vim.fn.fnamemodify(debug.getinfo(1, "S").source:sub(2), ":h:h:h")
 
 -- Revalidate the destination and stored attachment, not just the picker snapshot.
 function M.apply(id, expected, candidate, root)
   local stat = vim.uv.fs_lstat(candidate.file)
-  if utils.get_project_root() ~= root or utils.find_git_root(candidate.file) ~= root or (stat and stat.type ~= "file") then
+  if workspace.root_for(candidate.file) ~= root or utils.find_git_root(candidate.file) ~= root or (stat and stat.type ~= "file") then
     return false, "Project changed; run CommentaryReattach! again"
   end
   local buf = vim.fn.bufadd(candidate.file)
@@ -18,11 +19,11 @@ function M.apply(id, expected, candidate, root)
   end
   local first, last = candidate.line_start, candidate.line_end
   if not state.reattach_thread(id, {
-    bufnr = buf, file = candidate.file, line_start = first, line_end = last,
+    bufnr = buf, file = candidate.file, root = root, line_start = first, line_end = last,
     lines = vim.list_slice(lines, first, last),
     before_lines = vim.list_slice(lines, math.max(1, first - 3), first - 1),
     after_lines = vim.list_slice(lines, last + 1, math.min(#lines, last + 3)),
-  }, expected) then return false, "Thread removed or attachment changed; search again" end
+  }, expected, expected.root) then return false, "Thread removed or attachment changed; search again" end
   return true
 end
 
@@ -32,7 +33,7 @@ function M.search(id, expected)
     vim.notify("Candidate previews require Telescope; use :CommentaryReattach at the destination instead", vim.log.levels.WARN)
     return
   end
-  local root = utils.get_project_root()
+  local root = expected.root
   local buffers, bytes, skipped = {}, 0, false
   for _, buf in ipairs(vim.api.nvim_list_bufs()) do
     local name = vim.api.nvim_buf_get_name(buf)
@@ -124,14 +125,11 @@ function M.start()
       if comment then require("telescope.actions").close(prompt) end
     end
   end
-  local storage = state.get_storage()
-  if storage.reload then storage.reload() end
-  local threads = require("commentary.thread").build_thread_tree(storage.get_all())
+  local threads = state.get_stored_threads()
   if comment then
-    for id, data in pairs(threads) do
-      if data.root_comment.id == comment.id or id == comment.thread_id then
-        return M.search(id, data.root_comment)
-      end
+    local data = threads[require("commentary.thread").key(comment)]
+    if data then
+      return M.search(data.id, data.root_comment)
     end
     vim.notify("Thread no longer exists", vim.log.levels.WARN)
     return
@@ -139,7 +137,7 @@ function M.start()
   vim.ui.select(require("commentary.list")._sort_thread_list(threads, "file"), {
     prompt = "Choose a thread to locate",
     format_item = require("commentary.list")._format_telescope_thread_entry,
-  }, function(choice) if choice then M.search(choice.id, choice.data.root_comment) end end)
+  }, function(choice) if choice then M.search(choice.data.id, choice.data.root_comment) end end)
 end
 
 return M

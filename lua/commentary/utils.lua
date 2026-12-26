@@ -49,18 +49,30 @@ function M.find_git_root(path)
   return nil
 end
 
---- The name that comments use for a file: relative to the project root, which is
---- where the comments are stored, or absolute for a file outside the project.
---- The file can be in a Git repository of its own inside the project.
+--- The name that comments use for a file: relative to the root of the project
+--- that stores them, or absolute for a file outside that project.
 ---@param path string Path to normalize
+---@param root string? Project root; defaults to the project of the current directory
 ---@return string
-function M.normalize_path(path)
+function M.normalize_path(path, root)
   local absolute_path = vim.fn.fnamemodify(path, ":p")
-  local root = vim.fs.normalize(M.get_project_root()):gsub("/$", "") .. "/"
+  root = vim.fs.normalize(root or M.get_project_root()):gsub("/$", "") .. "/"
   if vim.startswith(absolute_path, root) then
     return absolute_path:sub(#root + 1)
   end
   return absolute_path
+end
+
+--- The name to show for the file of a comment. Paths start from the project of
+--- the current directory; a file of another project shows where that project is.
+---@param comment table
+---@return string
+function M.display_file(comment)
+  local file = comment.file or ""
+  if not comment.root or file:sub(1, 1) == "/" or comment.root == M.get_project_root() then
+    return file
+  end
+  return vim.fn.fnamemodify(comment.root .. "/" .. file, ":~:.")
 end
 
 --- Get visual selection range
@@ -136,8 +148,10 @@ function M.get_selection_context(context_lines)
   local bufnr = vim.api.nvim_get_current_buf()
   local file_path = vim.api.nvim_buf_get_name(bufnr)
 
+  local root = require("commentary.workspace").root_for_buffer(bufnr)
   local context = {
-    file = M.normalize_path(file_path),
+    file = M.normalize_path(file_path, root),
+    root = root,
     bufnr = bufnr,
   }
 
@@ -210,22 +224,22 @@ function M.copy_to_clipboard(text)
   end
 end
 
+---@param dir string Directory with ~ and variables already expanded
+---@return boolean
+function M.is_absolute(dir)
+  return dir:match("^/") ~= nil or dir:match("^~") ~= nil or dir:match("^%a:[/\\]") ~= nil
+end
+
 --- Get the storage directory
 ---@param dir string Directory path from config
+---@param root string? Project root; defaults to the project of the current directory
 ---@return string directory path
-function M.get_storage_dir(dir)
-  -- Expand ~ and environment variables
+function M.get_storage_dir(dir, root)
   local expanded_dir = vim.fn.expand(dir)
-
-  -- Check if it's an absolute path
-  if expanded_dir:match("^/") or expanded_dir:match("^~") or expanded_dir:match("^%a:[/\\]") then
-    -- Absolute path, use as-is
+  if M.is_absolute(expanded_dir) then
     return expanded_dir
-  else
-    -- Relative path, resolve from project root
-    local project_root = M.get_project_root()
-    return project_root .. "/" .. dir
   end
+  return (root or M.get_project_root()) .. "/" .. dir
 end
 
 --- Get project root (git root or cwd)

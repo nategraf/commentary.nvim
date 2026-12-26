@@ -3,28 +3,13 @@ local M = {}
 local utils = require("commentary.utils")
 local atomic = require("commentary.storage.atomic")
 
-local storage_dir = nil
-local comments_cache = nil
-local cache_timestamp = 0
+local stores = {} ---@type table<string, table> directory -> storage
 
 --- Parse a comment ID from its filename.
 ---@param filename string
 ---@return string? id
 local function parse_id(filename)
   return filename:match("^(.+)%.md$")
-end
-
---- Get storage directory
----@return string
-local function get_storage_dir()
-  if storage_dir then
-    return storage_dir
-  end
-
-  local config = require("commentary.config")
-  local dir = config.get("comment.storage.file.dir")
-  storage_dir = utils.get_storage_dir(dir)
-  return storage_dir
 end
 
 --- Claim a new file named after the current time. Names only go down to the
@@ -184,353 +169,6 @@ local function parse_comment_from_file(content, filename)
   return comments
 end
 
---- Load all comments from storage directory
----@return table[]
-local function load_comments()
-  local dir = get_storage_dir()
-
-  -- Check if directory exists
-  if vim.fn.isdirectory(dir) == 0 then
-    return {}
-  end
-
-  -- Check cache validity
-  local dir_mtime = vim.fn.getftime(dir)
-  if comments_cache and dir_mtime <= cache_timestamp then
-    return comments_cache
-  end
-
-  local comments = {}
-
-  -- Read all .md files in the directory
-  local files = vim.fn.glob(dir .. "/*.md", false, true)
-  for _, filepath in ipairs(files) do
-    -- Use io.open to preserve trailing newlines
-    local file, err = io.open(filepath, "r")
-    if not file then error("Cannot read review file " .. filepath .. ": " .. tostring(err)) end
-    if file then
-      local content, read_err = file:read("*a")
-      file:close()
-      if not content then error("Cannot read review file " .. filepath .. ": " .. tostring(read_err)) end
-
-      if content and #content > 0 then
-        local filename = vim.fn.fnamemodify(filepath, ":t")
-        local parsed_comments = parse_comment_from_file(content, filename)
-        -- parse_comment_from_file now returns an array of comments
-        for _, comment_data in ipairs(parsed_comments) do
-          table.insert(comments, comment_data)
-        end
-      end
-    end
-  end
-
-  -- Update cache
-  comments_cache = comments
-  cache_timestamp = dir_mtime
-
-  return comments
-end
-
---- Invalidate cache
-local function invalidate_cache()
-  comments_cache = nil
-  cache_timestamp = 0
-end
-
---- Reload before a read-modify-write operation. Updating an existing thread
---- file does not change the storage directory mtime, so the normal read cache
---- cannot establish that its contents are current.
----@return table[] comments
-local function load_comments_for_update()
-  invalidate_cache()
-  return load_comments()
-end
-
---- Ensure storage directory exists (lazy creation)
----@return string dir
-local function ensure_storage_dir()
-  local dir = get_storage_dir()
-  if vim.fn.isdirectory(dir) == 0 then
-    vim.fn.mkdir(dir, "p")
-  end
-  return dir
-end
-
---- Initialize storage
-function M.init()
-  -- Only run migration if storage directory already exists
-  local dir = get_storage_dir()
-  if vim.fn.isdirectory(dir) == 0 then
-    return
-  end
-
-  -- Migrate comments from comments/ subdirectory back to root
-  local comments_dir = dir .. "/comments"
-  if vim.fn.isdirectory(comments_dir) == 1 then
-    local comment_files = vim.fn.glob(comments_dir .. "/*.md", false, true)
-    for _, filepath in ipairs(comment_files) do
-      local filename = vim.fn.fnamemodify(filepath, ":t")
-      local new_filepath = dir .. "/" .. filename
-      -- Move file to root directory
-      if vim.fn.filereadable(new_filepath) == 0 then
-        vim.fn.rename(filepath, new_filepath)
-      end
-    end
-    -- Remove empty comments directory
-    vim.fn.delete(comments_dir, "d")
-  end
-end
-
---- Check if storage is active
----@return boolean
-function M.is_active()
-  return true -- File storage is always active once initialized
-end
-
---- Add a comment
----@param comment_data table
----@return string id
-function M.add(comment_data)
-  -- Add metadata
-  comment_data.timestamp = comment_data.timestamp or os.time()
-
-  -- If this is a reply, update the root comment's file instead
-  if comment_data.parent_id and comment_data.thread_id then
-    -- Find the root comment of this thread
-    local comments = load_comments_for_update()
-    local root_comment = nil
-
-    for _, comment in ipairs(comments) do
-      if comment.thread_id == comment_data.thread_id and not comment.parent_id then
-        root_comment = comment
-        break
-      elseif not comment.parent_id and comment.id .. "_thread" == comment_data.thread_id then
-        -- Fallback: check if comment ID + "_thread" matches thread_id
-        root_comment = comment
-        break
-      end
-    end
-
-    if root_comment then
-      -- Get all comments in this thread
-      local thread_comments = {}
-      for _, comment in ipairs(comments) do
-        if comment.thread_id == comment_data.thread_id then
-          table.insert(thread_comments, comment)
-        end
-      end
-
-      -- Add the new reply
-      table.insert(thread_comments, comment_data)
-
-      -- Sort by timestamp to maintain chronological order
-      table.sort(thread_comments, function(a, b)
-        return (a.timestamp or 0) < (b.timestamp or 0)
-      end)
-
-      local filepath = get_storage_dir() .. "/" .. root_comment.id .. ".md"
-
-      -- Format content
-      local formatted_text = M.format_thread_as_markdown(thread_comments)
-
-      if atomic.write(filepath, formatted_text) then
-        invalidate_cache()
-        return comment_data.id
-      else
-        error("Failed to save reply to file")
-      end
-    end
-  end
-
-  -- For new comments (not replies), create a new file
-  local dir = ensure_storage_dir()
-  local claimed = not comment_data.id
-  local filename = claimed and claim_new_filename(dir) or (comment_data.id .. ".md")
-  comment_data.id = parse_id(filename)
-  if not comment_data.parent_id then comment_data.thread_id = comment_data.id .. "_thread" end
-
-  local filepath = dir .. "/" .. filename
-
-  -- Format the comment with full context
-  local ok, formatted_text = pcall(M.format_comment_as_markdown, comment_data)
-
-  if ok and atomic.write(filepath, formatted_text) then
-    invalidate_cache()
-    return comment_data.id
-  else
-    -- Do not leave the empty file that held the name
-    if claimed then vim.uv.fs_unlink(filepath) end
-    error(ok and "Failed to save comment to file" or formatted_text, 0)
-  end
-end
-
---- Get all comments
----@return table[]
-function M.get_all()
-  return load_comments()
-end
-
---- Get a specific comment by ID
----@param id string
----@return table|nil
-function M.get(id)
-  local comments = load_comments()
-  for _, comment in ipairs(comments) do
-    if comment.id == id then
-      return vim.deepcopy(comment)
-    end
-  end
-  return nil
-end
-
---- Update a comment while preserving the rest of its thread
----@param id string Comment ID
----@param updates table Fields to update
----@return boolean success
-function M.update(id, updates)
-  local comments = load_comments_for_update()
-  local target = nil
-
-  for _, comment in ipairs(comments) do
-    if comment.id == id then
-      target = comment
-      break
-    end
-  end
-
-  if not target then
-    return false
-  end
-
-  local root_id = target.id
-  if target.thread_id then
-    root_id = target.thread_id:match("^(.+)_thread$") or target.id
-  end
-
-  local thread_comments = {}
-  for _, comment in ipairs(comments) do
-    local in_thread = target.thread_id and comment.thread_id == target.thread_id
-    if in_thread or (not target.thread_id and comment.id == target.id) then
-      local updated_comment = vim.deepcopy(comment)
-      if comment.id == id then
-        updated_comment = vim.tbl_extend("force", updated_comment, updates)
-        updated_comment.id = comment.id
-        updated_comment.timestamp = comment.timestamp
-      end
-      table.insert(thread_comments, updated_comment)
-    end
-  end
-
-  local filepath = get_storage_dir() .. "/" .. root_id .. ".md"
-  if vim.fn.filereadable(filepath) == 0 then
-    return false
-  end
-
-  local formatted_text
-  if target.thread_id then
-    formatted_text = M.format_thread_as_markdown(thread_comments)
-  else
-    formatted_text = M.format_comment_as_markdown(thread_comments[1])
-  end
-
-  if not atomic.write(filepath, formatted_text) then
-    return false
-  end
-
-  invalidate_cache()
-  return true
-end
-
---- Delete a comment by ID
----@param id string
----@return boolean success
-function M.delete(id)
-  local dir = get_storage_dir()
-
-  local comments = load_comments_for_update()
-  local target = nil
-  for _, comment in ipairs(comments) do
-    if comment.id == id then
-      target = comment
-      break
-    end
-  end
-
-  -- Replies share their root comment's file. A thread is linear, so deleting
-  -- a reply also deletes every later reply below it in that file.
-  if target and target.parent_id and target.thread_id then
-    local root_id = target.thread_id:match("^(.+)_thread$") or target.parent_id
-    local filepath = dir .. "/" .. root_id .. ".md"
-    if vim.fn.filereadable(filepath) == 0 then
-      return false
-    end
-
-    local removed = require("commentary.thread").get_comment_and_followups(target, comments)
-    local removed_ids = {}
-    for _, comment in ipairs(removed) do
-      removed_ids[comment.id] = true
-    end
-
-    local remaining = {}
-    for _, comment in ipairs(comments) do
-      if comment.thread_id == target.thread_id and not removed_ids[comment.id] then
-        table.insert(remaining, comment)
-      end
-    end
-
-    if #remaining == 0 then
-      return false
-    end
-
-    if not atomic.write(filepath, M.format_thread_as_markdown(remaining)) then
-      return false
-    end
-
-    invalidate_cache()
-    return true
-  end
-
-  local filepath = dir .. "/" .. id .. ".md"
-  if vim.fn.filereadable(filepath) == 1 then
-    if vim.fn.delete(filepath) ~= 0 then
-      return false
-    end
-    invalidate_cache()
-    return true
-  end
-
-  return false
-end
-
---- Clear all comments
-function M.clear()
-  local dir = get_storage_dir()
-  local files = vim.fn.glob(dir .. "/*.md", false, true)
-
-  for _, filepath in ipairs(files) do
-    vim.fn.delete(filepath)
-  end
-
-  invalidate_cache()
-end
-
---- Get comments for a specific file and line range
----@param file string
----@param line number
----@return table[]
-function M.get_at_location(file, line)
-  local results = {}
-  local comments = load_comments()
-
-  for _, comment in ipairs(comments) do
-    if comment.file == file and line >= comment.line_start and line <= comment.line_end then
-      table.insert(results, vim.deepcopy(comment))
-    end
-  end
-
-  return results
-end
-
 --- Format a comment as markdown (simplified version to avoid circular dependency)
 ---@param comment_data table
 ---@return string
@@ -583,19 +221,6 @@ function M.format_comment_as_markdown(comment_data)
   table.insert(lines, comment_data.comment)
 
   return table.concat(lines, "\n")
-end
-
---- Reload comments from storage (invalidate cache)
-function M.reload()
-  storage_dir = nil
-  invalidate_cache()
-end
-
---- Adopt a complete background read without touching the filesystem.
-function M.accept_snapshot(comments)
-  storage_dir = nil
-  comments_cache = comments
-  cache_timestamp = vim.fn.getftime(get_storage_dir())
 end
 
 --- Format a thread (multiple comments) as markdown
@@ -671,6 +296,404 @@ function M.format_thread_as_markdown(thread_comments)
 
   return table.concat(lines, "\n")
 end
+
+--- The storage in one directory. Repeated calls return the same storage.
+---@param dir string
+---@return table store
+function M.open(dir)
+  if stores[dir] then
+    return stores[dir]
+  end
+
+  local store = { directory = dir }
+  stores[dir] = store
+  local comments_cache = nil
+  local cache_timestamp = 0
+
+  --- Load all comments from storage directory
+  ---@return table[]
+  local function load_comments()
+    -- Check if directory exists
+    if vim.fn.isdirectory(dir) == 0 then
+      return {}
+    end
+
+    -- Check cache validity
+    local dir_mtime = vim.fn.getftime(dir)
+    if comments_cache and dir_mtime <= cache_timestamp then
+      return comments_cache
+    end
+
+    local comments = {}
+
+    -- Read all .md files in the directory
+    local files = vim.fn.glob(dir .. "/*.md", false, true)
+    for _, filepath in ipairs(files) do
+      -- Use io.open to preserve trailing newlines
+      local file, err = io.open(filepath, "r")
+      if not file then error("Cannot read review file " .. filepath .. ": " .. tostring(err)) end
+      if file then
+        local content, read_err = file:read("*a")
+        file:close()
+        if not content then error("Cannot read review file " .. filepath .. ": " .. tostring(read_err)) end
+
+        if content and #content > 0 then
+          local filename = vim.fn.fnamemodify(filepath, ":t")
+          local parsed_comments = parse_comment_from_file(content, filename)
+          -- parse_comment_from_file now returns an array of comments
+          for _, comment_data in ipairs(parsed_comments) do
+            table.insert(comments, comment_data)
+          end
+        end
+      end
+    end
+
+    -- Update cache
+    comments_cache = comments
+    cache_timestamp = dir_mtime
+
+    return comments
+  end
+
+  --- Invalidate cache
+  local function invalidate_cache()
+    comments_cache = nil
+    cache_timestamp = 0
+  end
+
+  --- Reload before a read-modify-write operation. Updating an existing thread
+  --- file does not change the storage directory mtime, so the normal read cache
+  --- cannot establish that its contents are current.
+  ---@return table[] comments
+  local function load_comments_for_update()
+    invalidate_cache()
+    return load_comments()
+  end
+
+  --- Ensure storage directory exists (lazy creation)
+  local function ensure_storage_dir()
+      if vim.fn.isdirectory(dir) == 0 then
+      vim.fn.mkdir(dir, "p")
+    end
+  end
+
+  --- Initialize storage
+  function store.init()
+    -- Only run migration if storage directory already exists
+      if vim.fn.isdirectory(dir) == 0 then
+      return
+    end
+
+    -- Migrate comments from comments/ subdirectory back to root
+    local comments_dir = dir .. "/comments"
+    if vim.fn.isdirectory(comments_dir) == 1 then
+      local comment_files = vim.fn.glob(comments_dir .. "/*.md", false, true)
+      for _, filepath in ipairs(comment_files) do
+        local filename = vim.fn.fnamemodify(filepath, ":t")
+        local new_filepath = dir .. "/" .. filename
+        -- Move file to root directory
+        if vim.fn.filereadable(new_filepath) == 0 then
+          vim.fn.rename(filepath, new_filepath)
+        end
+      end
+      -- Remove empty comments directory
+      vim.fn.delete(comments_dir, "d")
+    end
+  end
+
+  --- Check if storage is active
+  ---@return boolean
+  function store.is_active()
+    return true -- File storage is always active once initialized
+  end
+
+  --- Add a comment
+  ---@param comment_data table
+  ---@return string id
+  function store.add(comment_data)
+    -- Add metadata
+    comment_data.timestamp = comment_data.timestamp or os.time()
+
+    -- If this is a reply, update the root comment's file instead
+    if comment_data.parent_id and comment_data.thread_id then
+      -- Find the root comment of this thread
+      local comments = load_comments_for_update()
+      local root_comment = nil
+
+      for _, comment in ipairs(comments) do
+        if comment.thread_id == comment_data.thread_id and not comment.parent_id then
+          root_comment = comment
+          break
+        elseif not comment.parent_id and comment.id .. "_thread" == comment_data.thread_id then
+          -- Fallback: check if comment ID + "_thread" matches thread_id
+          root_comment = comment
+          break
+        end
+      end
+
+      if root_comment then
+        -- Get all comments in this thread
+        local thread_comments = {}
+        for _, comment in ipairs(comments) do
+          if comment.thread_id == comment_data.thread_id then
+            table.insert(thread_comments, comment)
+          end
+        end
+
+        -- Add the new reply
+        table.insert(thread_comments, comment_data)
+
+        -- Sort by timestamp to maintain chronological order
+        table.sort(thread_comments, function(a, b)
+          return (a.timestamp or 0) < (b.timestamp or 0)
+        end)
+
+        local filepath = dir .. "/" .. root_comment.id .. ".md"
+
+        -- Format content
+        local formatted_text = M.format_thread_as_markdown(thread_comments)
+
+        if atomic.write(filepath, formatted_text) then
+          invalidate_cache()
+          return comment_data.id
+        else
+          error("Failed to save reply to file")
+        end
+      end
+    end
+
+    -- For new comments (not replies), create a new file
+    ensure_storage_dir()
+    local claimed = not comment_data.id
+    local filename = claimed and claim_new_filename(dir) or (comment_data.id .. ".md")
+    comment_data.id = parse_id(filename)
+    if not comment_data.parent_id then comment_data.thread_id = comment_data.id .. "_thread" end
+
+    local filepath = dir .. "/" .. filename
+
+    -- Format the comment with full context
+    local ok, formatted_text = pcall(M.format_comment_as_markdown, comment_data)
+
+    if ok and atomic.write(filepath, formatted_text) then
+      invalidate_cache()
+      return comment_data.id
+    else
+      -- Do not leave the empty file that held the name
+      if claimed then vim.uv.fs_unlink(filepath) end
+      error(ok and "Failed to save comment to file" or formatted_text, 0)
+    end
+  end
+
+  --- Store a thread that comes from another storage, in one write.
+  ---@param comments table[] The thread, starting with its root comment
+  ---@return string id ID of the root comment, a new one if its ID was taken here
+  function store.adopt(comments)
+    ensure_storage_dir()
+    local filename = comments[1].id .. ".md"
+    if not atomic.claim(dir .. "/" .. filename) then
+      filename = claim_new_filename(dir)
+    end
+    local id = parse_id(filename)
+    local thread = vim.deepcopy(comments)
+    thread[1].id = id
+    for _, comment in ipairs(thread) do
+      comment.thread_id = id .. "_thread"
+    end
+    if not atomic.write(dir .. "/" .. filename, M.format_thread_as_markdown(thread)) then
+      -- Do not leave the empty file that held the name
+      vim.uv.fs_unlink(dir .. "/" .. filename)
+      error("Failed to save thread to file")
+    end
+    invalidate_cache()
+    return id
+  end
+
+  --- Get all comments
+  ---@return table[]
+  function store.get_all()
+    return load_comments()
+  end
+
+  --- Get a specific comment by ID
+  ---@param id string
+  ---@return table|nil
+  function store.get(id)
+    local comments = load_comments()
+    for _, comment in ipairs(comments) do
+      if comment.id == id then
+        return vim.deepcopy(comment)
+      end
+    end
+    return nil
+  end
+
+  --- Update a comment while preserving the rest of its thread
+  ---@param id string Comment ID
+  ---@param updates table Fields to update
+  ---@return boolean success
+  function store.update(id, updates)
+    local comments = load_comments_for_update()
+    local target = nil
+
+    for _, comment in ipairs(comments) do
+      if comment.id == id then
+        target = comment
+        break
+      end
+    end
+
+    if not target then
+      return false
+    end
+
+    local root_id = target.id
+    if target.thread_id then
+      root_id = target.thread_id:match("^(.+)_thread$") or target.id
+    end
+
+    local thread_comments = {}
+    for _, comment in ipairs(comments) do
+      local in_thread = target.thread_id and comment.thread_id == target.thread_id
+      if in_thread or (not target.thread_id and comment.id == target.id) then
+        local updated_comment = vim.deepcopy(comment)
+        if comment.id == id then
+          updated_comment = vim.tbl_extend("force", updated_comment, updates)
+          updated_comment.id = comment.id
+          updated_comment.timestamp = comment.timestamp
+        end
+        table.insert(thread_comments, updated_comment)
+      end
+    end
+
+    local filepath = dir .. "/" .. root_id .. ".md"
+    if vim.fn.filereadable(filepath) == 0 then
+      return false
+    end
+
+    local formatted_text
+    if target.thread_id then
+      formatted_text = M.format_thread_as_markdown(thread_comments)
+    else
+      formatted_text = M.format_comment_as_markdown(thread_comments[1])
+    end
+
+    if not atomic.write(filepath, formatted_text) then
+      return false
+    end
+
+    invalidate_cache()
+    return true
+  end
+
+  --- Delete a comment by ID
+  ---@param id string
+  ---@return boolean success
+  function store.delete(id)
+
+    local comments = load_comments_for_update()
+    local target = nil
+    for _, comment in ipairs(comments) do
+      if comment.id == id then
+        target = comment
+        break
+      end
+    end
+
+    -- Replies share their root comment's file. A thread is linear, so deleting
+    -- a reply also deletes every later reply below it in that file.
+    if target and target.parent_id and target.thread_id then
+      local root_id = target.thread_id:match("^(.+)_thread$") or target.parent_id
+      local filepath = dir .. "/" .. root_id .. ".md"
+      if vim.fn.filereadable(filepath) == 0 then
+        return false
+      end
+
+      local removed = require("commentary.thread").get_comment_and_followups(target, comments)
+      local removed_ids = {}
+      for _, comment in ipairs(removed) do
+        removed_ids[comment.id] = true
+      end
+
+      local remaining = {}
+      for _, comment in ipairs(comments) do
+        if comment.thread_id == target.thread_id and not removed_ids[comment.id] then
+          table.insert(remaining, comment)
+        end
+      end
+
+      if #remaining == 0 then
+        return false
+      end
+
+      if not atomic.write(filepath, M.format_thread_as_markdown(remaining)) then
+        return false
+      end
+
+      invalidate_cache()
+      return true
+    end
+
+    local filepath = dir .. "/" .. id .. ".md"
+    if vim.fn.filereadable(filepath) == 1 then
+      if vim.fn.delete(filepath) ~= 0 then
+        return false
+      end
+      invalidate_cache()
+      return true
+    end
+
+    return false
+  end
+
+  --- Clear all comments
+  function store.clear()
+      local files = vim.fn.glob(dir .. "/*.md", false, true)
+
+    for _, filepath in ipairs(files) do
+      vim.fn.delete(filepath)
+    end
+
+    invalidate_cache()
+  end
+
+  --- Get comments for a specific file and line range
+  ---@param file string
+  ---@param line number
+  ---@return table[]
+  function store.get_at_location(file, line)
+    local results = {}
+    local comments = load_comments()
+
+    for _, comment in ipairs(comments) do
+      if comment.file == file and line >= comment.line_start and line <= comment.line_end then
+        table.insert(results, vim.deepcopy(comment))
+      end
+    end
+
+    return results
+  end
+
+  --- Reload comments from storage (invalidate cache)
+  function store.reload()
+    invalidate_cache()
+  end
+
+  --- Adopt a complete background read without touching the filesystem.
+  function store.accept_snapshot(comments)
+    comments_cache = comments
+    cache_timestamp = vim.fn.getftime(dir)
+  end
+
+  return store
+end
+
+-- The functions of a storage, called on this module, act on the storage of the
+-- project in the current directory.
+setmetatable(M, {
+  __index = function(_, name)
+    return M.open(utils.get_storage_dir(require("commentary.config").get("comment.storage.file.dir")))[name]
+  end,
+})
 
 M._parse_comment_from_file = parse_comment_from_file
 

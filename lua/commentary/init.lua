@@ -6,6 +6,7 @@ local comment = require("commentary.comment")
 local ui = require("commentary.ui")
 local formatter = require("commentary.formatter")
 local utils = require("commentary.utils")
+local workspace = require("commentary.workspace")
 
 --- Setup function to initialize the plugin
 ---@param opts table? User configuration
@@ -192,30 +193,38 @@ function M.setup(opts)
   vim.api.nvim_create_autocmd("DirChanged", {
     group = anchor_group,
     callback = function()
-      if state.project_root() ~= utils.get_project_root() then
-        state._reset()
-        state.init(true)
-      end
+      state.init(true)
       state.request_sync()
     end,
-    desc = "Re-resolve code review anchors in the new project",
+    desc = "Load the code review comments of the new project",
   })
   state.request_sync()
 end
 
+--- The absolute path of the file in a buffer.
+local function buffer_file(bufnr)
+  return require("commentary.anchor").absolute_file(utils.normalize_path(vim.api.nvim_buf_get_name(bufnr)))
+end
+
+--- The project that commands on a whole review act on: the one of the current
+--- file, or of the current directory outside a file.
+local function current_project()
+  return workspace.root_for_buffer(vim.api.nvim_get_current_buf())
+end
+
 local function attached_comment_lines()
   local bufnr = vim.api.nvim_get_current_buf()
-  local filename = vim.api.nvim_buf_get_name(bufnr)
-  if filename == "" then
+  if vim.api.nvim_buf_get_name(bufnr) == "" then
     return {}
   end
 
-  local file = utils.normalize_path(filename)
+  local file = buffer_file(bufnr)
   local anchor = require("commentary.anchor")
   local seen = {}
   local lines = {}
   for _, review_comment in ipairs(state.get_comments()) do
-    if anchor.is_attached(review_comment) and review_comment.file == file then
+    if anchor.is_attached(review_comment)
+      and anchor.absolute_file(review_comment.file, review_comment.root) == file then
       local line = review_comment.line_start
       if not seen[line] then
         seen[line] = true
@@ -282,9 +291,10 @@ function M.next_comment()
   return jump_comment(1)
 end
 
---- Clear all comments
+--- Clear the comments of the current project
 function M.clear()
-  local comment_count = #state.get_comments()
+  local root = current_project()
+  local comment_count = #state.get_comments(root)
   if comment_count == 0 then
     vim.notify("No comments to clear", vim.log.levels.INFO)
     return
@@ -292,13 +302,14 @@ function M.clear()
 
   vim.ui.select({ "No", "Yes" }, {
     prompt = string.format(
-      "Delete all %d review comment%s?",
+      "Delete all %d review comment%s%s?",
       comment_count,
-      comment_count == 1 and "" or "s"
+      comment_count == 1 and "" or "s",
+      workspace.shared() and "" or " in " .. vim.fn.fnamemodify(root, ":~")
     ),
   }, function(choice)
     if choice == "Yes" then
-      state.clear()
+      state.clear(root)
     end
   end)
 end
@@ -309,22 +320,23 @@ function M.add_comment(context_lines)
   comment.add(context_lines)
 end
 
---- Show preview of the review
+--- Show preview of the review of the current project
 function M.preview()
-  local comments = state.get_comments()
+  local root = current_project()
+  local comments = state.get_comments(root)
   if #comments == 0 then
     vim.notify("No comments to preview", vim.log.levels.WARN)
     return
   end
 
   local content = formatter.format(comments)
-  ui.show_preview(content, "markdown")
+  ui.show_preview(content, "markdown", root)
 end
 
---- Save review to file
+--- Save the review of the current project to a file
 ---@param path string? File path to save to
 function M.save(path)
-  local comments = state.get_comments()
+  local comments = state.get_comments(current_project())
   if #comments == 0 then
     vim.notify("No comments to save", vim.log.levels.WARN)
     return
@@ -356,9 +368,9 @@ function M.save(path)
   end
 end
 
---- Copy review to clipboard
+--- Copy the review of the current project to the clipboard
 function M.copy()
-  local comments = state.get_comments()
+  local comments = state.get_comments(current_project())
   if #comments == 0 then
     vim.notify("No comments to copy", vim.log.levels.WARN)
     return
@@ -372,13 +384,14 @@ end
 --- Show comment at cursor position
 ---@param split? "left"|"below"|"above"|"right"
 function M.show_comment_at_cursor(split)
+  local thread_key = require("commentary.thread").key
   local source_win = vim.api.nvim_get_current_win()
   local function show(comments)
     if not vim.api.nvim_win_is_valid(source_win) then return end
     ui.show_comment_list(comments, split and { split = split, win = source_win } or nil)
   end
   local bufnr = vim.api.nvim_get_current_buf()
-  local file = utils.normalize_path(vim.api.nvim_buf_get_name(bufnr))
+  local file = buffer_file(bufnr)
   local row = vim.api.nvim_win_get_cursor(0)[1]
 
   -- Find comments for current line
@@ -391,12 +404,10 @@ function M.show_comment_at_cursor(split)
   -- Group comments by thread
   local threads = {}
   for _, line_comment in ipairs(line_comments) do
-    local thread_id = line_comment.thread_id
-    if thread_id then
-      if not threads[thread_id] then
-        threads[thread_id] = {}
-      end
-      table.insert(threads[thread_id], line_comment)
+    if line_comment.thread_id then
+      local key = thread_key(line_comment)
+      threads[key] = threads[key] or {}
+      table.insert(threads[key], line_comment)
     end
   end
 
@@ -407,14 +418,13 @@ function M.show_comment_at_cursor(split)
     show(line_comments)
   elseif thread_count == 1 then
     -- Single thread, show all its comments
-    local thread_id = next(threads)
-    local thread_comments = state.get_thread_comments(thread_id)
-    show(thread_comments)
+    local _, thread = next(threads)
+    show(state.get_thread_comments(thread[1].thread_id, thread[1].root))
   else
     -- Multiple threads, let user choose
     local thread_list = {}
-    for thread_id, _ in pairs(threads) do
-      local thread_comments = state.get_thread_comments(thread_id)
+    for key, thread in pairs(threads) do
+      local thread_comments = state.get_thread_comments(thread[1].thread_id, thread[1].root)
       local preview = ""
       if #thread_comments > 0 then
         preview = thread_comments[1].comment:sub(1, 50)
@@ -424,9 +434,9 @@ function M.show_comment_at_cursor(split)
       end
 
       table.insert(thread_list, {
-        id = thread_id,
+        id = key,
         display = string.format("%s (%d comments)", preview, #thread_comments),
-        thread_id = thread_id,
+        comments = thread_comments,
       })
     end
 
@@ -443,8 +453,7 @@ function M.show_comment_at_cursor(split)
       end,
     }, function(choice)
       if choice then
-        local thread_comments = state.get_thread_comments(choice.thread_id)
-        show(thread_comments)
+        show(choice.comments)
       end
     end)
   end
@@ -468,8 +477,9 @@ function M.reattach_thread(first, last, suggest)
   first = first or vim.api.nvim_win_get_cursor(0)[1]
   last = last or first
   local lines = vim.api.nvim_buf_get_lines(bufnr, 0, -1, false)
+  local root = workspace.root_for(name)
   local context = {
-    bufnr = bufnr, file = utils.normalize_path(name),
+    bufnr = bufnr, file = utils.normalize_path(name, root), root = root,
     line_start = first, line_end = last,
     lines = vim.list_slice(lines, first, last),
     before_lines = vim.list_slice(lines, math.max(1, first - 3), first - 1),
@@ -484,7 +494,7 @@ function M.reattach_thread(first, last, suggest)
   local threads = require("commentary.thread").build_thread_tree(state.get_comments())
   local choices = require("commentary.list")._sort_thread_list(threads, "file")
   vim.ui.select(choices, {
-    prompt = string.format("Attach thread to %s:%d-%d", context.file, first, last),
+    prompt = string.format("Attach thread to %s:%d-%d", utils.display_file(context), first, last),
     format_item = require("commentary.list")._format_telescope_thread_entry,
   }, function(choice)
     if not choice then return end
@@ -502,7 +512,7 @@ function M.reattach_thread(first, last, suggest)
       context.lines = vim.list_slice(lines, range.line_start, range.line_end)
       context.before_lines = vim.list_slice(lines, math.max(1, range.line_start - 3), range.line_start - 1)
       context.after_lines = vim.list_slice(lines, range.line_end + 1, math.min(#lines, range.line_end + 3))
-      if state.reattach_thread(choice.id, context) then
+      if state.reattach_thread(choice.data.id, context, nil, choice.data.root_comment.root) then
         vim.notify("Review thread reattached")
       else
         vim.notify("Could not reattach thread; it may have been removed", vim.log.levels.ERROR)
@@ -519,9 +529,9 @@ function M.reply_to_comment(comment_data)
   ui.show_comment_input(function(reply_text)
     if reply_text and reply_text ~= "" then
       if reply_id then
-        return state.update_comment(reply_id, { comment = reply_text })
+        return state.update_comment(reply_id, { comment = reply_text }, comment_data.root)
       end
-      reply_id = state.add_reply(comment_data.id, reply_text)
+      reply_id = state.add_reply(comment_data.id, reply_text, comment_data.root)
       vim.notify("Reply added", vim.log.levels.INFO)
       return reply_id ~= nil
     end
@@ -537,7 +547,7 @@ end
 --- Reply to comment at cursor position
 function M.reply_to_comment_at_cursor()
   local bufnr = vim.api.nvim_get_current_buf()
-  local file = utils.normalize_path(vim.api.nvim_buf_get_name(bufnr))
+  local file = buffer_file(bufnr)
   local row = vim.api.nvim_win_get_cursor(0)[1]
 
   -- Find comments for current line
@@ -551,7 +561,7 @@ function M.reply_to_comment_at_cursor()
   -- Group comments by thread
   local threads = {}
   for _, c in ipairs(line_comments) do
-    local thread_id = c.thread_id or c.id
+    local thread_id = require("commentary.thread").key(c)
     if not threads[thread_id] then
       threads[thread_id] = {
         id = thread_id,
@@ -641,7 +651,7 @@ local function show_comment_editor(comment_data)
       return true
     end
 
-    if state.update_comment(comment_data.id, { comment = updated_text }) then
+    if state.update_comment(comment_data.id, { comment = updated_text }, comment_data.root) then
       vim.notify("Comment updated")
       comment_data.comment = updated_text
       return true
@@ -666,7 +676,7 @@ end
 --- Edit comment at cursor position
 function M.edit_comment_at_cursor()
   local bufnr = vim.api.nvim_get_current_buf()
-  local file = utils.normalize_path(vim.api.nvim_buf_get_name(bufnr))
+  local file = buffer_file(bufnr)
   local row = vim.api.nvim_win_get_cursor(0)[1]
   local line_comments = state.get_comments_at_location(file, row, utils.last_line_at(0, row))
 
@@ -687,7 +697,7 @@ function M.edit_comment_at_cursor()
 end
 
 local function delete_comment(comment_data)
-  if state.delete_comment(comment_data.id) then
+  if state.delete_comment(comment_data.id, comment_data.root) then
     vim.notify("Comment deleted")
   else
     vim.notify("Failed to delete comment", vim.log.levels.ERROR)
@@ -721,7 +731,7 @@ end
 --- Delete comment at cursor position
 function M.delete_comment_at_cursor()
   local bufnr = vim.api.nvim_get_current_buf()
-  local file = utils.normalize_path(vim.api.nvim_buf_get_name(bufnr))
+  local file = buffer_file(bufnr)
   local row = vim.api.nvim_win_get_cursor(0)[1]
 
   -- Find comments for current line

@@ -80,7 +80,7 @@ T["thread management"]["builds thread tree from comments"] = function()
   local threads = thread.build_thread_tree(comments)
 
   -- Verify thread structure
-  local thread_id = root_id .. "_thread"
+  local thread_id = thread.key({ id = root_id, root = state.project_root() })
   MiniTest.expect.equality(threads[thread_id] ~= nil, true)
   MiniTest.expect.equality(threads[thread_id].root_comment.id, root_id)
   MiniTest.expect.equality(#threads[thread_id].replies, 2)
@@ -121,7 +121,7 @@ T["thread management"]["handles multiple threads"] = function()
       line_end = i,
       comment = "Thread " .. i,
     })
-    table.insert(thread_ids, id .. "_thread")
+    table.insert(thread_ids, thread.key({ id = id, root = state.project_root() }))
   end
 
   local threads = thread.build_thread_tree(state.get_comments())

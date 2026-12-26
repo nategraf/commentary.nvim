@@ -132,7 +132,9 @@ local function configured_key(action)
 end
 
 local function setup_comment_actions(buf, win, comment_by_line)
-  vim.b[buf].commentary_comment_ids = vim.tbl_map(function(comment) return comment.id end, comment_by_line)
+  vim.b[buf].commentary_comments = vim.tbl_map(function(comment)
+    return { id = comment.id, root = comment.root }
+  end, comment_by_line)
   local actions = {
     delete_comment = {
       method = "delete_comment",
@@ -177,9 +179,9 @@ local function setup_comment_actions(buf, win, comment_by_line)
 end
 
 function M.comment_under_cursor()
-  local ids = vim.b.commentary_comment_ids
-  local id = ids and ids[vim.api.nvim_win_get_cursor(0)[1]]
-  return id and require("commentary.state").get_comment(id) or nil
+  local comments = vim.b.commentary_comments
+  local comment = comments and comments[vim.api.nvim_win_get_cursor(0)[1]]
+  return comment and require("commentary.state").get_comment(comment.id, comment.root) or nil
 end
 
 --- Show generic input window
@@ -587,7 +589,8 @@ end
 --- Show preview window
 ---@param content string The formatted content
 ---@param format string Deprecated, always uses markdown
-function M.show_preview(content, format)
+---@param root string? Project that the content is from, and that saving it changes
+function M.show_preview(content, format, root)
   local conf = config.get("ui.preview")
   local buf
 
@@ -637,6 +640,7 @@ function M.show_preview(content, format)
     pattern = "CommentaryPreviewEnter",
     data = { buf = buf },
   })
+  vim.b[buf].commentary_root = root
   -- Mark as not modified after setting content
   vim.api.nvim_buf_set_option(buf, "modified", false)
 
@@ -673,7 +677,7 @@ function M.handle_preview_save(bufnr)
 
   -- Update state
   local state = require("commentary.state")
-  state.replace_comments(comments)
+  state.replace_comments(comments, vim.b[bufnr].commentary_root)
 
   vim.notify("Reviews updated from preview")
 end

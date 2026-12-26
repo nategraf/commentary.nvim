@@ -14,7 +14,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Telescope previews of comments and threads are rendered by md-mode.nvim.
 
 ### Fixed
-- Comments on files in another Git repository than the one Neovim was started in, such as `~/notes` from `~`, keep their sign and can be opened. Their paths are now relative to the project that stores them, or absolute outside it.
+- Comments on files in another Git repository than the one Neovim was started in, such as `~/notes` from `~`, keep their sign and can be opened.
 - Comments added within the same millisecond, by a script or by two Neovim processes, no longer overwrite each other.
 - Comments on lines hidden by another plugin, such as the source of a drawn diagram, can be reached, opened, and edited from the visible line; commenting there covers the whole hidden block.
 - A relative storage directory resolves from the project root even when it already exists, so candidate searches skip review files.
@@ -22,6 +22,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Comment views no longer open above the cursor just because the line number exceeds the window height.
 
 ### Changed
+- With a relative storage directory, comments are stored in the Git repository of the commented file instead of the one Neovim was started in. The comments of all open files' repositories, and of the current directory's, are loaded together. Comments that are already stored stay where they are.
+- Preview, save, copy, and clear act on the repository of the current file. `:CommentaryReattach` on a file in another repository moves the thread there.
 - Comment windows with a border use the background of the text (`CommentaryFloat`, `CommentaryFloatBorder`) instead of `NormalFloat`.
 - Comment input sizing uses rendered screen lines and reserves wrap-boundary cursor space, preventing text from disappearing while typing.
 - Thread pickers share collection and sorting preparation across Telescope, fzf-lua, and quickfix.

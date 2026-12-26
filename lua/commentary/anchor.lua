@@ -37,6 +37,11 @@ local function git_root(path)
   return root
 end
 
+--- The project that the paths of a comment start from.
+local function comment_root(comment)
+  return comment.root or git_root(vim.fn.getcwd()) or vim.fn.getcwd()
+end
+
 local function relative_path(root, path)
   local absolute = vim.fn.fnamemodify(path, ":p"):gsub("/$", "")
   local normalized_root = vim.fn.fnamemodify(root, ":p"):gsub("/$", "")
@@ -141,7 +146,9 @@ function M.valid(comment)
 end
 
 local function anchor_key(comment)
-  return comment.thread_id or comment.id
+  local id = comment.thread_id or comment.id
+  -- Projects can hold threads with the same ID, for example in two worktrees.
+  return id and comment_root(comment) .. "\0" .. id
 end
 
 local function normalize_line(line)
@@ -533,7 +540,7 @@ local function live_resolution(comment)
 
   local stored_anchor = comment.anchor
   if stored_anchor and stored_anchor.base_commit then
-    local root = git_root(vim.fn.getcwd()) or vim.fn.getcwd()
+    local root = comment_root(comment)
     local current_path = resolve_path(stored_anchor, root)
     if current_path ~= record.path then
       if vim.api.nvim_buf_is_valid(record.bufnr) then
@@ -654,10 +661,11 @@ end
 function M.capture(context)
   local bufnr = context.bufnr
   local name = vim.api.nvim_buf_get_name(bufnr)
-  -- Paths and Git objects are looked up from the project root later, so the
-  -- history of another repository, such as one inside the project, is no use.
+  -- Paths and Git objects are looked up from the root of the project that
+  -- stores the comment, so the history of another repository is no use.
+  local project = context.root or require("commentary.workspace").root_for(name)
   local root = git_root(name)
-  root = root == utils.get_project_root() and root or nil
+  root = root == project and root or nil
   local path = root and relative_path(root, name) or context.file
   local text = buffer_text(bufnr)
   local base_commit = root and run_git(root, { "rev-parse", "HEAD" }) or nil
@@ -711,12 +719,12 @@ function M.resolve(comment, preserve_cache)
   -- fixed-position behavior. If the file is available below, their stored
   -- context can still improve the location, but a missing file must not make
   -- legacy in-memory comments disappear from location-based operations.
-  if not comment.anchor and vim.fn.filereadable(comment.file) == 0 and vim.fn.bufloaded(comment.file) == 0 then
+  local root = comment_root(comment)
+  if not comment.anchor and not path_available(root, comment.file) then
     return resolution(comment, comment.file, "attached", comment.line_start, comment.line_end)
   end
 
   local anchor = comment.anchor or legacy_anchor(comment)
-  local root = git_root(vim.fn.getcwd()) or vim.fn.getcwd()
   local path = resolve_path(anchor, root)
   if not path then
     if anchor.version == 0 then
@@ -869,7 +877,7 @@ function M.apply_snapshot(comments)
         pcall(vim.api.nvim_buf_del_extmark, record.bufnr, ns, record.id)
       end
       if key then live[key] = nil end
-      comment.anchor_bufnr = buffers[comment.file]
+      comment.anchor_bufnr = buffers[M.absolute_file(comment.file, comment.root)]
       bind_extmark(comment)
     end
     if key then retained[key] = true end
@@ -888,7 +896,8 @@ end
 function M.current_positions(comments)
   local result = vim.deepcopy(comments)
   for _, comment in ipairs(result) do
-    local record = live[anchor_key(comment)]
+    local key = anchor_key(comment)
+    local record = key and live[key]
     local range = record and range_from_extmark(record)
     if range then
       comment.line_start = range.line_start or comment.line_start
@@ -901,24 +910,28 @@ function M.current_positions(comments)
   return result
 end
 
+--- The loaded buffer of a file, given its absolute path.
 function M.find_buffer(path)
-  local root = git_root(vim.fn.getcwd()) or vim.fn.getcwd()
-  return find_buffer(root, path)
+  return find_buffer("/", path)
 end
 
-function M.absolute_file(path)
-  return absolute_path(git_root(vim.fn.getcwd()) or vim.fn.getcwd(), path)
+--- The absolute path of a commented file.
+---@param path string
+---@param root string? Project of the comment; defaults to the current directory's
+---@return string
+function M.absolute_file(path, root)
+  return absolute_path(comment_root({ root = root }), path)
 end
 
+--- Loaded buffers by absolute path.
+---@return table<string, integer>
 function M.buffer_map()
-  local root = git_root(vim.fn.getcwd()) or vim.fn.getcwd()
   local buffers = {}
   for _, bufnr in ipairs(vim.api.nvim_list_bufs()) do
     if vim.api.nvim_buf_is_loaded(bufnr) then
       local name = vim.api.nvim_buf_get_name(bufnr)
       if name ~= "" then
         buffers[name] = bufnr
-        buffers[relative_path(root, name)] = bufnr
       end
     end
   end

@@ -40,12 +40,13 @@ function M.add(context_lines)
     end
 
     if saved_id then
-      return state.update_comment(saved_id, { comment = comment_text })
+      return state.update_comment(saved_id, { comment = comment_text }, context.root)
     end
 
     -- Always create a new comment (new thread)
     local comment_data = {
       file = context.file,
+      root = context.root,
       line_start = context.line_start,
       line_end = context.line_end,
       comment = comment_text,
@@ -67,7 +68,7 @@ function M.add(context_lines)
     vim.notify(
       string.format(
         "Comment added to %s:%d%s",
-        context.file,
+        utils.display_file(context),
         context.line_start,
         context.line_start ~= context.line_end and "-" .. context.line_end or ""
       )
@@ -93,7 +94,7 @@ function M.update_indicators(comments)
   local buffers = anchor.buffer_map()
   for _, comment in ipairs(comments) do
     if anchor.is_attached(comment) then
-      local bufnr = comment.anchor_bufnr or buffers[comment.file]
+      local bufnr = comment.anchor_bufnr or buffers[anchor.absolute_file(comment.file, comment.root)]
       if bufnr then
         comments_by_buf[bufnr] = comments_by_buf[bufnr] or {}
         table.insert(comments_by_buf[bufnr], comment)
@@ -245,7 +246,7 @@ add_virtual_text = function(bufnr, comments, win)
     end
 
     -- Group by thread
-    local thread_id = comment.thread_id or comment.id
+    local thread_id = require("commentary.thread").key(comment)
     if not threads_by_line[line][thread_id] then
       threads_by_line[line][thread_id] = {}
     end

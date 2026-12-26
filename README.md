@@ -149,7 +149,7 @@ require('commentary').setup({
       memory = {}, -- No memory-specific settings yet
       file = {
         -- Directory for file storage
-        -- Relative paths: resolved from project root (git root or cwd)
+        -- Relative paths: resolved from the Git repository of the commented file
         -- Absolute paths: used as-is
         dir = '.commentary',
       },
@@ -314,7 +314,7 @@ end
 | `:CommentaryPreview`         | `<leader>rp`   | Open preview window with editable content                   |
 | `:CommentarySave [path]`     | `<leader>rw`   | Save review to file                                         |
 | `:CommentaryCopy`            | `<leader>ry`   | Copy review to clipboard                                    |
-| `:CommentaryClear`           | `<leader>rx`   | Clear all review comments                                   |
+| `:CommentaryClear`           | `<leader>rx`   | Clear all review comments of the current repository         |
 | `:CommentaryDeleteComment`   | `<leader>rd`   | Delete comment at cursor position                           |
 | `:CommentaryEditComment`     | `<leader>re`   | Edit comment at cursor position                             |
 | `:CommentaryReply`           | `<leader>rr`   | Reply to the comment at the cursor                          |
@@ -511,11 +511,35 @@ require('commentary').setup({
 
 1. Each comment is saved as a separate file: `YYYY-MM-DD-HHMMSS-NNN.md`
 2. Files are saved to:
-   - Relative paths: Resolved from project root (git root if available, otherwise cwd)
-   - Absolute paths: Used as-is
+   - Relative paths: Resolved from the root of the Git repository that the commented file is in
+   - Absolute paths: Used as-is, for the comments of every project
    - Default: `{project_root}/.commentary/`
 3. Comments persist across Neovim sessions
 4. External tools can monitor the directory for new files
+
+#### Several Repositories
+
+With a relative `dir`, each repository keeps the comments on its own files, so a
+file shows the same comments wherever Neovim was started. Commentary loads the
+comments of the repositories of all open files, plus the one of the current
+directory:
+
+- `:CommentaryList` lists all of them. Paths outside the repository of the
+  current directory show where the file is, such as `~/notes/todo.md`.
+- `:CommentaryPreview`, `:CommentarySave`, `:CommentaryCopy`, and
+  `:CommentaryClear` act on one repository: the one of the current file, or of
+  the current directory when the current buffer is not a file.
+- `:CommentaryReattach` on a file in another repository moves the thread to the
+  storage of that repository.
+- A file outside any repository uses the project of the current directory (its
+  Git repository, or else the directory itself).
+
+Comments that earlier versions stored in the repository Neovim was started in
+stay there, and show while that repository is loaded. To move one, use
+`:CommentaryReattach` on its file.
+
+With memory storage or an absolute `dir`, one storage holds the comments of
+every project, and all commands act on all of them.
 
 ### Comment Anchoring
 

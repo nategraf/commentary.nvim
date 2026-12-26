@@ -2,11 +2,13 @@ local M = {}
 local generation, running, pending = 0, false, nil
 local runtime = vim.fn.fnamemodify(debug.getinfo(1, "S").source:sub(2), ":h:h:h")
 
+--- Look up the comments of workspaces: { root, directory, comments, evidence }
+--- each, where `comments` is nil when they are to be read from the directory.
 --- Coalesce requests and apply only a complete, current snapshot. Heavy file,
 --- Git and diff work lives in a clean Neovim process, not the UI event loop.
-function M.request(comments, callback, options)
+function M.request(workspaces, callback, options)
   generation = generation + 1
-  pending = { generation = generation, comments = comments, callback = callback, options = options or {} }
+  pending = { generation = generation, workspaces = workspaces, callback = callback, options = options or {} }
   if running then return end
   running = true
   vim.defer_fn(function()
@@ -25,8 +27,8 @@ function M.request(comments, callback, options)
       end
     end
     local request = { runtime = runtime, cwd = cwd, buffers = buffers,
-      comments = current.comments, config = require("commentary.config").get_all(),
-      evidence = current.options.evidence, recover = current.options.recover }
+      workspaces = current.workspaces, config = require("commentary.config").get_all(),
+      recover = current.options.recover }
     -- Config can contain functions (sorters etc.). Only storage configuration
     -- is relevant to the worker and must cross the JSON boundary.
     request.config = { comment = { storage = request.config.comment.storage } }
@@ -45,10 +47,10 @@ function M.request(comments, callback, options)
               and vim.bo[bufnr].endofline == snapshot.endofline
           end
           if not valid then
-            M.request(current.comments, current.callback, current.options)
+            M.request(current.workspaces, current.callback, current.options)
           elseif result.code == 0 then
             local ok, decoded = pcall(vim.json.decode, result.stdout)
-            if ok and type(decoded) == "table" and type(decoded.comments) == "table" and type(decoded.resolved) == "table" then
+            if ok and type(decoded) == "table" and type(decoded.workspaces) == "table" then
               local applied, err = pcall(current.callback, decoded)
               if not applied then failed(tostring(err)) end
             else failed("invalid worker response") end
@@ -56,7 +58,7 @@ function M.request(comments, callback, options)
             failed(result.stderr or "")
           end
         end
-        if pending then M.request(pending.comments, pending.callback, pending.options) end
+        if pending then M.request(pending.workspaces, pending.callback, pending.options) end
       end)
     local ok, err = pcall(vim.system, { vim.v.progpath, "--headless", "--noplugin", "-u", "NONE", "-n", "-i", "NONE",
       "-l", runtime .. "/lua/commentary/worker.lua" },

@@ -13,6 +13,19 @@
 
 local M = {}
 
+--- Identify a comment or thread. IDs are only unique within one project.
+--- Pickers use this as a buffer name, so it cannot contain a NUL byte.
+local function key(comment, id)
+  return comment.root and comment.root .. "//" .. id or id
+end
+
+--- Identify the thread of a comment among the threads of every project.
+---@param comment table
+---@return string
+function M.key(comment)
+  return key(comment, comment.thread_id or (comment.id .. "_thread"))
+end
+
 local function sort_comments(comments)
   local original_position = {}
   for index, comment in ipairs(comments) do
@@ -53,14 +66,14 @@ end
 
 --- Build thread structure from flat comment list
 ---@param comments table[] List of comments
----@return table threads Thread structure with linear replies
+---@return table threads Threads with linear replies, by M.key
 function M.build_thread_tree(comments)
   local threads = {}
   local comment_map = {}
 
   -- First pass: create comment map
   for _, comment in ipairs(comments) do
-    comment_map[comment.id] = vim.deepcopy(comment)
+    comment_map[key(comment, comment.id)] = vim.deepcopy(comment)
   end
 
   -- Second pass: organize into threads
@@ -68,7 +81,7 @@ function M.build_thread_tree(comments)
     if not comment.parent_id then
       -- Root comment - create thread
       local thread_id = comment.thread_id or (comment.id .. "_thread")
-      threads[thread_id] = {
+      threads[M.key(comment)] = {
         id = thread_id,
         root_comment = comment,
         replies = {}, -- Linear list of replies
@@ -79,7 +92,7 @@ function M.build_thread_tree(comments)
   -- Third pass: add replies to threads in chronological order
   for _, comment in ipairs(comments) do
     if comment.parent_id and comment.thread_id then
-      local thread = threads[comment.thread_id]
+      local thread = threads[M.key(comment)]
       if thread then
         table.insert(thread.replies, comment)
       end
@@ -119,12 +132,13 @@ end
 --- Get all comments in a thread
 ---@param thread_id string
 ---@param comments table[] All comments
+---@param root string? Project of the thread; without it, projects are not told apart
 ---@return table[] thread_comments
-function M.get_thread_comments(thread_id, comments)
+function M.get_thread_comments(thread_id, comments, root)
   local thread_comments = {}
 
   for _, comment in ipairs(comments) do
-    if comment.thread_id == thread_id then
+    if comment.thread_id == thread_id and (not root or comment.root == root) then
       table.insert(thread_comments, comment)
     end
   end
@@ -141,7 +155,7 @@ function M.get_comment_and_followups(target, comments)
     return { target }
   end
 
-  local thread_comments = M.get_thread_comments(target.thread_id, comments)
+  local thread_comments = M.get_thread_comments(target.thread_id, comments, target.root)
   sort_comments(thread_comments)
 
   if not target.parent_id then

@@ -8,7 +8,7 @@ function M.search(comment, root)
   local result = { candidates = {}, truncated = false, scanned = 0 }
   local deadline = vim.uv.hrtime() + 8e9
   local seen, paths = {}, {}
-  local storage = vim.fs.normalize(utils.get_storage_dir(require("commentary.config").get("comment.storage.file.dir")))
+  local storage = vim.fs.normalize(utils.get_storage_dir(require("commentary.config").get("comment.storage.file.dir"), root))
   local function add(path)
     if not path or path == "" then return end
     path = vim.fs.normalize(path:sub(1, 1) == "/" and path or root .. "/" .. path)
@@ -48,7 +48,7 @@ function M.search(comment, root)
     add(path)
   end
   -- Include unsaved buffers even if the on-disk text did not match a seed.
-  for name in pairs(anchor.buffer_map()) do if name:sub(1, 1) == "/" then add(name) end end
+  for name in pairs(anchor.buffer_map()) do add(name) end
   for _, path in ipairs(paths) do
     if vim.uv.hrtime() > deadline or #result.candidates >= 200 then result.truncated = true; break end
     local stat = vim.uv.fs_lstat(path)

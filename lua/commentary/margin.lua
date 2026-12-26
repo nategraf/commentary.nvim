@@ -68,7 +68,7 @@ end
 local function threads_of(comments)
   local by_id, threads = {}, {}
   for _, comment in ipairs(comments or {}) do
-    local id = comment.thread_id or comment.id
+    local id = require("commentary.thread").key(comment)
     if not by_id[id] then
       by_id[id] = { comments = {} }
       table.insert(threads, by_id[id])

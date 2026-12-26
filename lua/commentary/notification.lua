@@ -1,7 +1,7 @@
 local M = {}
 
 local function comment_location(comment)
-  local filename = vim.fn.fnamemodify(comment.file or "", ":~:.")
+  local filename = vim.fn.fnamemodify(require("commentary.utils").display_file(comment), ":~:.")
   local line = comment.line_start == comment.line_end and tostring(comment.line_start or 0)
     or string.format("%d-%d", comment.line_start or 0, comment.line_end or 0)
   return string.format("%s:%s", filename, line)

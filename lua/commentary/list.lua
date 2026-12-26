@@ -3,38 +3,43 @@ local M = {}
 local anchor = require("commentary.anchor")
 local config = require("commentary.config")
 local state = require("commentary.state")
+local utils = require("commentary.utils")
 local preview = require("commentary.list-preview")
+
+local function absolute_file(comment)
+  return anchor.absolute_file(comment.file, comment.root)
+end
 
 -- Shared by picker adapters; confirmation defaults to keeping the threads.
 local function delete_threads(selected, close_picker)
-  local ids, seen, summaries, count = {}, {}, {}, 0
+  local targets, seen, summaries, count = {}, {}, {}, 0
   for _, item in ipairs(selected) do
     if not seen[item.id] then
       seen[item.id] = true
-      table.insert(ids, item.id)
+      local root = item.data.root_comment
+      table.insert(targets, { id = root.thread_id or item.id, root = root.root })
       count = count + 1 + #(item.data.replies or {})
       if #summaries < 5 then
-        local root = item.data.root_comment
         local text = (root.comment:match("^[^\n]*") or ""):sub(1, 80)
-        table.insert(summaries, string.format("%s:%d: %s", root.file, root.line_start, text))
+        table.insert(summaries, string.format("%s:%d: %s", utils.display_file(root), root.line_start, text))
       end
     end
   end
-  if #ids == 0 then
+  if #targets == 0 then
     return
   end
-  if #ids > #summaries then
-    table.insert(summaries, string.format("... and %d more threads", #ids - #summaries))
+  if #targets > #summaries then
+    table.insert(summaries, string.format("... and %d more threads", #targets - #summaries))
   end
   local prompt = string.format("Delete %d thread(s), containing %d comment(s)?\n%s",
-    #ids, count, table.concat(summaries, "\n"))
+    #targets, count, table.concat(summaries, "\n"))
   if vim.fn.confirm(prompt, "&Delete\n&Cancel", 2) ~= 1 then
     return
   end
   if close_picker then
     close_picker()
   end
-  local result = state.delete_threads(ids)
+  local result = state.delete_threads(targets)
   local message = string.format("Deleted %d thread(s), %d comment(s)", result.threads, result.comments)
   if #result.failures > 0 then
     message = message .. "\n" .. table.concat(result.failures, "\n")
@@ -67,8 +72,9 @@ end
 local function compare_thread_location(a, b)
   local a_root = a.data.root_comment
   local b_root = b.data.root_comment
-  if (a_root.file or "") ~= (b_root.file or "") then
-    return (a_root.file or "") < (b_root.file or "")
+  local a_file, b_file = utils.display_file(a_root), utils.display_file(b_root)
+  if a_file ~= b_file then
+    return a_file < b_file
   end
   if (a_root.line_start or 0) ~= (b_root.line_start or 0) then
     return (a_root.line_start or 0) < (b_root.line_start or 0)
@@ -143,7 +149,7 @@ end
 
 local function telescope_thread_entry_parts(thread_info)
   local root = thread_info.data.root_comment
-  local filename = vim.fn.fnamemodify(root.file, ":~:.")
+  local filename = vim.fn.fnamemodify(utils.display_file(root), ":~:.")
   local line = root.line_start == root.line_end and tostring(root.line_start)
     or string.format("%d-%d", root.line_start, root.line_end)
   local text = root.comment:match("^[^\n]*") or root.comment
@@ -187,11 +193,11 @@ local function jump_to_comment(comment)
   end
 
   local opened, err = pcall(function()
-    vim.cmd("edit " .. vim.fn.fnameescape(anchor.absolute_file(comment.file)))
+    vim.cmd("edit " .. vim.fn.fnameescape(absolute_file(comment)))
   end)
   if not opened then
     vim.notify(
-      string.format("Failed to open review comment target %s:\n%s", comment.file, err),
+      string.format("Failed to open review comment target %s:\n%s", utils.display_file(comment), err),
       vim.log.levels.ERROR
     )
     return false
@@ -227,7 +233,7 @@ local function comment_to_qf_item(comment)
 
   local attached = anchor.is_attached(comment)
   return {
-    filename = attached and anchor.absolute_file(comment.file) or "",
+    filename = attached and absolute_file(comment) or "",
     lnum = attached and comment.line_start or 0,
     col = attached and 1 or 0,
     valid = attached and 1 or 0,
@@ -294,6 +300,7 @@ function M.list_with_telescope()
   local conf = require("telescope.config").values
   local actions = require("telescope.actions")
   local action_state = require("telescope.actions.state")
+  local entry_display = require("telescope.pickers.entry_display")
 
   local comments = state.get_comments()
 
@@ -304,8 +311,9 @@ function M.list_with_telescope()
 
   -- Sort by file and line
   table.sort(comments, function(a, b)
-    if a.file ~= b.file then
-      return a.file < b.file
+    local a_file, b_file = utils.display_file(a), utils.display_file(b)
+    if a_file ~= b_file then
+      return a_file < b_file
     end
     return a.line_start < b.line_start
   end)
@@ -322,7 +330,7 @@ function M.list_with_telescope()
 
   local function make_display(entry)
     local comment = entry.value
-    local filename = comment.file -- Use full path
+    local filename = utils.display_file(comment)
     local line_info = comment.line_start == comment.line_end and tostring(comment.line_start)
       or string.format("%d-%d", comment.line_start, comment.line_end)
     local text = anchor_label(comment) .. (comment.comment:match("^[^\n]*") or comment.comment)
@@ -343,8 +351,8 @@ function M.list_with_telescope()
           return {
             value = comment,
             display = make_display,
-            ordinal = string.format("%s:%d %s", comment.file, comment.line_start, comment.comment),
-            filename = anchor.absolute_file(comment.file),
+            ordinal = string.format("%s:%d %s", utils.display_file(comment), comment.line_start, comment.comment),
+            filename = absolute_file(comment),
             lnum = comment.line_start,
             col = 1,
           }
@@ -388,8 +396,9 @@ function M.list_with_fzf_lua()
 
   -- Sort by file and line
   table.sort(comments, function(a, b)
-    if a.file ~= b.file then
-      return a.file < b.file
+    local a_file, b_file = utils.display_file(a), utils.display_file(b)
+    if a_file ~= b_file then
+      return a_file < b_file
     end
     return a.line_start < b.line_start
   end)
@@ -451,7 +460,7 @@ function M.list_with_fzf_lua()
     -- Find matching comment by full path and line
     local matched_buffer = nil
     for i, c in ipairs(comments) do
-      if c.file == filepath and tostring(c.line_start):match(line_num) then
+      if utils.display_file(c) == filepath and tostring(c.line_start):match(line_num) then
         -- Store current comment info for title
         self.current_comment = c
         self.current_index = i
@@ -494,7 +503,7 @@ function M.list_with_fzf_lua()
       local line_info = self.current_comment.line_start == self.current_comment.line_end
           and tostring(self.current_comment.line_start)
         or string.format("%d-%d", self.current_comment.line_start, self.current_comment.line_end)
-      local title = string.format("%s:%s", self.current_comment.file, line_info)
+      local title = string.format("%s:%s", utils.display_file(self.current_comment), line_info)
       -- Don't apply title_fnamemodify - we want full path
       self.win:update_preview_title(" " .. title .. " ")
     else
@@ -512,7 +521,7 @@ function M.list_with_fzf_lua()
     local text = comment_data.comment:match("^[^\n]*") or comment_data.comment
 
     -- Use full path:line: format for display (same as yank)
-    local entry = string.format("%s:%s: %s%s", comment_data.file, line_info, anchor_label(comment_data), text)
+    local entry = string.format("%s:%s: %s%s", utils.display_file(comment_data), line_info, anchor_label(comment_data), text)
     table.insert(entries, entry)
     comments_by_entry[entry] = comment_data
   end
@@ -600,7 +609,7 @@ function M.list_threads_with_quickfix(sort_mode)
 
     local attached = anchor.is_attached(root_comment)
     table.insert(qf_items, {
-      filename = attached and anchor.absolute_file(root_comment.file) or "",
+      filename = attached and absolute_file(root_comment) or "",
       lnum = attached and root_comment.line_start or 0,
       col = attached and 1 or 0,
       valid = attached and 1 or 0,
@@ -649,7 +658,7 @@ function M.list_threads_with_fzf_lua(sort_mode)
 
     local entry = string.format(
       "%s:%s: %s%s%s",
-      root_comment.file,
+      utils.display_file(root_comment),
       line_info,
       thread_count_label(thread_info.data),
       anchor_label(root_comment),
@@ -750,7 +759,7 @@ function M.list_threads_with_fzf_lua(sort_mode)
       local root = self.current_thread.root_comment
       local line_info = root.line_start == root.line_end and tostring(root.line_start)
         or string.format("%d-%d", root.line_start, root.line_end)
-      local title = string.format("%s:%s", root.file, line_info)
+      local title = string.format("%s:%s", utils.display_file(root), line_info)
       -- Don't apply title_fnamemodify - we want full path
       self.win:update_preview_title(" " .. title .. " ")
     else
@@ -862,7 +871,7 @@ function M.list_threads_with_telescope(sort_mode)
             value = thread_info,
             display = make_display,
             ordinal = ordinal,
-            filename = anchor.absolute_file(root_comment.file),
+            filename = absolute_file(root_comment),
             lnum = root_comment.line_start,
             col = 1,
           }

@@ -44,7 +44,7 @@ function M.telescope_comment_previewer()
   return previewers.new_buffer_previewer({
     title = "Comment Details",
     get_buffer_by_name = function(_, entry)
-      return entry.value.id or tostring(entry.value)
+      return (entry.value.root or "") .. (entry.value.id or tostring(entry.value))
     end,
     define_preview = function(self, entry)
       show(self, formatter.format_view({ entry.value }))

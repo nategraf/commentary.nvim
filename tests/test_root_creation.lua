@@ -4,11 +4,11 @@ local T = MiniTest.new_set()
 for _, name in ipairs({ "file", "memory" }) do
   T[name .. " root is created once with its final thread ID"] = function()
     local directory = vim.fn.tempname()
-    local storage = require("commentary.storage." .. name)
     state._reset()
     require("commentary.storage.memory")._reset()
     require("commentary.config").setup({ comment = { storage = { backend = name, file = { dir = directory } } } })
     state.init()
+    local storage = state.get_storage()
     local add, delete = storage.add, storage.delete
     local additions, deletions = 0, 0
     storage.add = function(data) additions = additions + 1; return add(data) end
