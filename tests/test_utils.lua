@@ -41,10 +41,21 @@ T["find_git_root finds a worktree with a .git file"] = function()
   vim.fn.writefile({ "gitdir: /some/git/worktrees/example" }, vim.fs.joinpath(root, ".git"))
 
   MiniTest.expect.equality(utils.find_git_root(nested), root)
-  MiniTest.expect.equality(utils.normalize_path(vim.fs.joinpath(nested, "example.lua")), "src/nested/example.lua")
 
   vim.fn.chdir(nested)
   MiniTest.expect.equality(utils.get_project_root(), root)
+  MiniTest.expect.equality(utils.normalize_path(vim.fs.joinpath(nested, "example.lua")), "src/nested/example.lua")
+end
+
+T["normalize_path starts from the project that holds the comments"] = function()
+  local root = mkdir("project")
+  mkdir("project/.git")
+  mkdir("project/notes/.git")
+  mkdir("project-other")
+  vim.fn.chdir(root)
+  MiniTest.expect.equality(utils.normalize_path(root .. "/notes/a.md"), "notes/a.md")
+  -- Not in the project, although the name starts the same.
+  MiniTest.expect.equality(utils.normalize_path(root .. "-other/a.md"), root .. "-other/a.md")
 end
 
 T["relative comment storage stays in the worktree"] = function()

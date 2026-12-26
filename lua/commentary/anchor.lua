@@ -654,7 +654,10 @@ end
 function M.capture(context)
   local bufnr = context.bufnr
   local name = vim.api.nvim_buf_get_name(bufnr)
+  -- Paths and Git objects are looked up from the project root later, so the
+  -- history of another repository, such as one inside the project, is no use.
   local root = git_root(name)
+  root = root == utils.get_project_root() and root or nil
   local path = root and relative_path(root, name) or context.file
   local text = buffer_text(bufnr)
   local base_commit = root and run_git(root, { "rev-parse", "HEAD" }) or nil

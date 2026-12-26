@@ -49,39 +49,17 @@ function M.find_git_root(path)
   return nil
 end
 
---- Normalize path to the most appropriate relative or absolute form
---- Based on the context.lua implementation
+--- The name that comments use for a file: relative to the project root, which is
+--- where the comments are stored, or absolute for a file outside the project.
+--- The file can be in a Git repository of its own inside the project.
 ---@param path string Path to normalize
 ---@return string
 function M.normalize_path(path)
-  -- Convert to absolute path first
   local absolute_path = vim.fn.fnamemodify(path, ":p")
-
-  -- Try git root
-  local git_root = M.find_git_root(absolute_path)
-  if git_root then
-    if vim.startswith(absolute_path, git_root) then
-      local relative = absolute_path:sub(#git_root + 1)
-      if relative:sub(1, 1) == "/" then
-        relative = relative:sub(2)
-      end
-      return relative
-    end
+  local root = vim.fs.normalize(M.get_project_root()):gsub("/$", "") .. "/"
+  if vim.startswith(absolute_path, root) then
+    return absolute_path:sub(#root + 1)
   end
-
-  -- Try cwd
-  local cwd = vim.fn.getcwd()
-  if vim.startswith(absolute_path, cwd) then
-    return vim.fn.fnamemodify(absolute_path, ":.")
-  end
-
-  -- Try home directory
-  local home_relative = vim.fn.fnamemodify(absolute_path, ":~")
-  if home_relative ~= absolute_path then
-    return home_relative
-  end
-
-  -- Fallback to absolute path
   return absolute_path
 end
 

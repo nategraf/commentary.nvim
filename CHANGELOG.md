@@ -14,6 +14,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Telescope previews of comments and threads are rendered by md-mode.nvim.
 
 ### Fixed
+- Comments on files in another Git repository than the one Neovim was started in, such as `~/notes` from `~`, keep their sign and can be opened. Their paths are now relative to the project that stores them, or absolute outside it.
 - Comments added within the same millisecond, by a script or by two Neovim processes, no longer overwrite each other.
 - Comments on lines hidden by another plugin, such as the source of a drawn diagram, can be reached, opened, and edited from the visible line; commenting there covers the whole hidden block.
 - A relative storage directory resolves from the project root even when it already exists, so candidate searches skip review files.
