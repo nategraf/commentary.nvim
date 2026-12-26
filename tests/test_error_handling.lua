@@ -1,5 +1,4 @@
 -- Error handling tests
-local T = MiniTest.new_set()
 local helpers = require("tests.helpers")
 
 -- Track notify messages
@@ -12,25 +11,18 @@ local original_sign_place = vim.fn.sign_place
 local original_sign_unplace = vim.fn.sign_unplace
 local original_io_open = io.open
 
--- Initialize plugin at file load time
-require("commentary").setup({
-  comment = {
-    storage = { backend = "memory" },
-  },
-})
-
 -- Setup and teardown
-T.hooks = {
+local T = MiniTest.new_set({ hooks = {
   pre_case = function()
-    -- Reset and reinitialize for clean state
+    -- Start every test with an empty memory store, so no review files are touched
     local state = require("commentary.state")
-    local memory = require("commentary.storage.memory")
-
-    -- Use _reset for complete cleanup
     state._reset()
-    memory._reset()
-
-    -- Reinitialize
+    require("commentary.storage.memory")._reset()
+    require("commentary").setup({
+      comment = {
+        storage = { backend = "memory" },
+      },
+    })
     state.init()
 
     -- Mock vim.notify to capture messages
@@ -48,7 +40,7 @@ T.hooks = {
     vim.fn.sign_unplace = original_sign_unplace
     io.open = original_io_open
   end,
-}
+} })
 
 -- File I/O errors
 T["file I/O errors"] = MiniTest.new_set()

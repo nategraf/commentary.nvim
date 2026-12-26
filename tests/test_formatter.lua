@@ -1,22 +1,20 @@
 -- Formatter tests
-local T = MiniTest.new_set()
 
 -- Setup and teardown
-T.hooks = {
-  pre_once = function()
-    -- Load plugin with memory backend to avoid file system
+local T = MiniTest.new_set({ hooks = {
+  pre_case = function()
+    -- Start every test with an empty memory store, so no review files are touched
+    local state = require("commentary.state")
+    state._reset()
+    require("commentary.storage.memory")._reset()
     require("commentary").setup({
       comment = {
         storage = { backend = "memory" },
       },
     })
+    state.init()
   end,
-
-  pre_case = function()
-    -- Clear state before each test
-    require("commentary.state").clear()
-  end,
-}
+} })
 
 -- Basic formatting tests
 T["readable view groups threads and maps every line to its comment"] = function()

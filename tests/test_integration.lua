@@ -1,34 +1,21 @@
 -- Simplified integration tests that work reliably
-local T = MiniTest.new_set()
 local helpers = require("tests.helpers")
 
 -- Setup and teardown
-T.hooks = {
-  pre_once = function()
-    -- Load plugin with memory backend to avoid file system
+local T = MiniTest.new_set({ hooks = {
+  pre_case = function()
+    -- Start every test with an empty memory store, so no review files are touched
+    local state = require("commentary.state")
+    state._reset()
+    require("commentary.storage.memory")._reset()
     require("commentary").setup({
       comment = {
         storage = { backend = "memory" },
       },
     })
-  end,
-
-  pre_case = function()
-    -- Reset and reinitialize for clean state
-    local state = require("commentary.state")
-    local memory = require("commentary.storage.memory")
-
-    -- Use _reset for complete cleanup
-    state._reset()
-    memory._reset()
-
-    -- Reinitialize
     state.init()
-
-    -- Clear any existing comments
-    state.clear()
   end,
-}
+} })
 
 -- Test basic formatter integration
 T["formatter integration"] = function()
