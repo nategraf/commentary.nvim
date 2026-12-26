@@ -650,9 +650,10 @@ Storage refreshes and anchor resolution run in an isolated headless Neovim
 worker with no user configuration or plugins. Requests coalesce; stale results
 are discarded after edits, writes, or project changes. The editor uses its last
 completed snapshot while refreshing. Opening the picker waits asynchronously
-for fresh contents. Writes remain synchronous and durable. Snapshot transfer
-and indicator updates still happen on the editor thread, so unusually large
-loaded buffers or comment sets can have overhead.
+for fresh contents. Writes remain synchronous and durable. The worker
+sends back only threads whose files changed, and gets the text of large buffers
+only if there are comments on them. Git is asked only about files that are no
+longer where they were commented on.
 
 A debounced storage-directory watcher loads external changes without waiting
 for an editor event. `CursorHold` remains a polling fallback if watching is

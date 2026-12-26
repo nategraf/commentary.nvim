@@ -15,6 +15,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - The comment input follows the height of its text when md-mode.nvim renders it.
 - Telescope previews of comments and threads are rendered by md-mode.nvim.
 
+### Performance
+- Large repositories: Git is only asked about files that are no longer where they were, for several commits at once, and once per commit. In llvm-project, refreshing comments made at 25 different commits takes 0.2 instead of 2.8 seconds.
+- Large files: comments are looked up in an index of the lines. 100 comments in a file of 62,000 lines take 0.4 instead of 10 seconds.
+- Large reviews: only review files that changed are loaded again, and a reply or edit no longer reads all of them.
+- Large unsaved buffers are only sent to the background worker if there are comments on them.
+
 ### Fixed
 - Comments keep `---` lines, `###` headings, and blank lines, and commented code can contain code fences. Unknown fields in the frontmatter of a review file are kept.
 - Saving a preview in the `minimal` format no longer deletes all comments; it cannot be edited.

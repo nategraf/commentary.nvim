@@ -34,7 +34,7 @@ for _, count in ipairs({ 0, 1, 50, 200 }) do
   end))
   started = vim.uv.hrtime()
   require("commentary.config").setup({})
-  require("commentary.refresh").request(comments, function() completed = true end)
+  require("commentary.refresh").request({ { root = root, comments = comments } }, function() completed = true end)
   assert(vim.wait(30000, function() return completed end, 5), "Worker timed out")
   timer:stop()
   timer:close()

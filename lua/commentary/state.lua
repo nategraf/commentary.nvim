@@ -49,13 +49,25 @@ local function comment_identity(comment, index)
   )
 end
 
-local function index_comments(comments)
+-- A storage returns the same table for a comment until it changes, so there is no
+-- need to look at each one again after every write.
+local entries = setmetatable({}, { __mode = "k" }) ---@type table<table, { root: string, comment: table, fingerprint: string }>
+
+---@param space CommentaryWorkspace
+---@param comments table[] As returned by its storage
+local function index_comments(space, comments)
   local indexed = {}
   for index, comment in ipairs(comments) do
-    indexed[comment_identity(comment, index)] = {
-      comment = vim.deepcopy(comment),
-      fingerprint = comment_fingerprint(comment),
-    }
+    local entry = entries[comment]
+    if not entry or entry.root ~= space.root then
+      entry = {
+        root = space.root,
+        comment = vim.tbl_extend("force", vim.deepcopy(comment), { root = space.root }),
+        fingerprint = comment_fingerprint(comment),
+      }
+      entries[comment] = entry
+    end
+    indexed[comment_identity(comment, index)] = entry
   end
   return indexed
 end
@@ -113,7 +125,7 @@ local function workspace_for_change(root)
     table.insert(workspaces, space)
   end
   -- Tell comments that were already there from the ones the change adds.
-  space.known = space.known or index_comments(stored_comments(space))
+  space.known = space.known or index_comments(space, space.storage.get_all())
   return space
 end
 
@@ -131,8 +143,9 @@ local function update_workspaces()
 end
 
 --- Find what changed in a workspace since the last time.
+---@param comments table[] As returned by its storage
 local function reconcile_comments(space, comments)
-  local current = index_comments(comments)
+  local current = index_comments(space, comments)
   local previous = space.known or {}
   local changes = no_changes()
 
@@ -199,10 +212,15 @@ end
 --- Editor writes are durable before this point. Reconcile their text and
 --- identities immediately; location work can finish in the background.
 local function update_snapshot(space)
-  local positions = {}
+  local positions, sources = {}, {}
   for _, comment in ipairs(space.snapshot) do positions[comment.id] = comment end
-  space.snapshot = vim.tbl_map(function(comment)
-    local old = positions[comment.id]
+  space.snapshot = vim.tbl_map(function(stored)
+    local old = positions[stored.id]
+    sources[stored.id] = stored
+    if old and (space.sources or {})[stored.id] == stored then
+      return old
+    end
+    local comment = vim.tbl_extend("force", vim.deepcopy(stored), { root = space.root })
     if old and vim.deep_equal(old.anchor, comment.anchor) then
       for _, field in ipairs({ "file", "line_start", "line_end", "anchor_status", "anchor_reason", "anchor_resolved", "anchor_bufnr" }) do
         comment[field] = old[field]
@@ -211,7 +229,8 @@ local function update_snapshot(space)
       comment.anchor_status, comment.anchor_reason, comment.anchor_resolved = "detached", "pending", false
     end
     return comment
-  end, vim.deepcopy(stored_comments(space)))
+  end, space.storage.get_all())
+  space.sources = sources
 end
 
 ---@param changed CommentaryWorkspace[]
@@ -220,7 +239,7 @@ end
 local function finish_change(changed, source, reported_changes)
   local observed_changes = no_changes()
   for _, space in ipairs(changed) do
-    add_changes(observed_changes, reconcile_comments(space, stored_comments(space)))
+    add_changes(observed_changes, reconcile_comments(space, space.storage.get_all()))
     if background then
       update_snapshot(space)
     end
@@ -289,7 +308,7 @@ function M.init(in_background)
   update_workspaces()
   if not background then
     for _, space in ipairs(workspaces) do
-      space.known = index_comments(stored_comments(space))
+      space.known = index_comments(space, space.storage.get_all())
     end
   end
   initialized = true
@@ -336,16 +355,20 @@ function M.request_sync(callback, options)
   background = true
   update_workspaces()
 
-  local requested, requests, directories = {}, {}, {}
+  local requested, requests, directories, held = {}, {}, {}, {}
   for _, space in ipairs(workspaces) do
     space.snapshot = space.snapshot or {}
     requested[space.root] = space
     local directory = space.storage.directory
     table.insert(directories, directory)
+    local threads = space.threads or {}
+    local comments = not directory and space.storage.get_all() or nil
+    held[space.root] = { threads = threads, comments = comments }
     table.insert(requests, {
       root = space.root,
       directory = directory,
-      comments = not directory and space.storage.get_all() or nil,
+      comments = comments,
+      versions = vim.tbl_map(function(thread) return thread.version end, threads),
       evidence = space.evidence,
     })
   end
@@ -358,15 +381,31 @@ function M.request_sync(callback, options)
     for _, data in ipairs(result.workspaces) do
       local space = requested[data.root]
       if space and space == loaded_workspace(data.root) then
-        if space.storage.accept_snapshot then space.storage.accept_snapshot(data.comments) end
-        local comments = with_root(space, data.comments)
+        local comments = held[data.root].comments
+        if data.threads then
+          comments, space.threads = {}, {}
+          for _, thread in ipairs(data.threads) do
+            -- Threads that the worker left out are as they were.
+            thread.comments = thread.comments or held[data.root].threads[thread.id].comments
+            space.threads[thread.id] = thread
+            vim.list_extend(comments, thread.comments)
+          end
+        end
+        if space.storage.accept_snapshot then space.storage.accept_snapshot(comments) end
         if space.known then
           add_changes(changes, reconcile_comments(space, comments))
         else
-          space.known = index_comments(comments)
+          space.known = index_comments(space, comments)
+        end
+        space.sources = {}
+        local snapshot = {}
+        for index, comment in ipairs(comments) do
+          space.sources[comment.id] = comment
+          snapshot[index] = vim.tbl_extend("force", comment, data.locations[index])
+          snapshot[index].root = space.root
         end
         space.evidence = data.evidence
-        space.snapshot = data.resolved
+        space.snapshot = snapshot
       end
     end
     recover_history = false

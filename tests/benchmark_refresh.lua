@@ -6,7 +6,9 @@ vim.fn.chdir(root)
 local files = vim.fn.glob(root .. "/llvm/lib/IR/*.cpp", false, true)
 local storage = require("commentary.storage.file")
 local state = require("commentary.state")
-local base = vim.trim(vim.system({ "git", "-C", root, "rev-parse", "HEAD~100" }, {text=true}):wait().stdout)
+-- The comments are made at this many different commits, starting this far back.
+local commits = vim.split(vim.trim(vim.system({ "git", "-C", root, "log", "--format=%H",
+  "-n", vim.env.REVIEW_COMMITS or "1", "--skip", vim.env.REVIEW_BACK or "100" }, {text=true}):wait().stdout), "\n")
 local inputs = {}
 for i = 1, math.min(24, #files) do
   local lines = vim.fn.readfile(files[i])
@@ -37,7 +39,7 @@ for _, requested in ipairs(counts) do
     local line = math.min(25 + math.floor(i / #inputs), #input.lines - 1)
     local comment = { id = "bench-" .. i, thread_id = "bench-" .. i .. "_thread", file = input.path,
       line_start = line, line_end = line, comment = "Benchmark review", author = "Test", timestamp = i,
-      anchor = { version = 1, path = input.path, base_commit = base, selected = {input.lines[line]},
+      anchor = { version = 1, path = input.path, base_commit = commits[(i - 1) % #commits + 1], selected = {input.lines[line]},
         before = {input.lines[line-1]}, after = {input.lines[line+1]} } }
     vim.fn.writefile(vim.split(storage.format_comment_as_markdown(comment), "\n"), dir .. "/" .. comment.id .. ".md")
   end
@@ -56,13 +58,23 @@ for _, requested in ipairs(counts) do
   -- Give the heartbeat a turn after applying state/signs; otherwise the most
   -- expensive main-thread part is accidentally excluded from the measurement.
   vim.wait(20, function() return false end, 5)
+  -- Once more, as after most events: nothing changed.
+  local first_ms, first_gap = (vim.uv.hrtime()-started)/1e6, gap
+  done, gap, last, started = false, 0, vim.uv.hrtime(), vim.uv.hrtime()
+  state.request_sync(function() done = true end)
+  assert(vim.wait(30000, function() return done end, 5))
+  local again_ms = (vim.uv.hrtime()-started)/1e6
+  vim.wait(20, function() return false end, 5)
   timer:stop()
+  local reply = vim.uv.hrtime()
+  state.add_reply("bench-1", "Reply")
+  reply = (vim.uv.hrtime()-reply)/1e6
   timer:close()
   print(vim.json.encode({threads=count, files=#inputs, loaded=8 + (extra_mib > 0 and 1 or 0),
-    extra_buffer_mib=extra_mib, elapsed_ms=(vim.uv.hrtime()-started)/1e6,
-    max_heartbeat_gap_ms=gap, heartbeat_ticks=beats, lua_heap_kib=collectgarbage("count"),
+    extra_buffer_mib=extra_mib, commits=#commits, elapsed_ms=first_ms, max_heartbeat_gap_ms=first_gap,
+    again_ms=again_ms, again_max_heartbeat_gap_ms=gap, reply_ms=reply, heartbeat_ticks=beats, lua_heap_kib=collectgarbage("count"),
     process_maxrss_kib=vim.uv.getrusage().maxrss}))
-  assert(#state.get_comments()==count)
+  assert(#state.get_comments()==count+1)
   state._reset()
   vim.fn.delete(dir, "rf")
 end

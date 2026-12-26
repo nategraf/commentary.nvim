@@ -3,11 +3,19 @@ local utils = require("commentary.utils")
 
 local ns = vim.api.nvim_create_namespace("CommentaryAnchors")
 local live = {}
+-- Caches for one batch of comments
 local path_cache = {}
-local diff_cache = {}
+local head_cache = {}
+local blob_cache = {}
+local hunk_cache = {}
+-- Renames between two commits never change, so these are kept: for each project,
+-- the HEAD they are for, and new paths by "commit\0path" (false: deleted)
+local renames = {} ---@type table<string, { head: string, paths: table<string, string|false> }>
 local root_cache = {}
 local buffer_cache = {}
 local content_cache = {}
+-- Where each line of a file occurs, by its table of lines
+local line_index = setmetatable({}, { __mode = "k" })
 
 local function run_git(root, args)
   if not root or root == "" then
@@ -55,6 +63,11 @@ local function relative_path(root, path)
 end
 
 local function absolute_path(root, path)
+  -- Nearly always there is nothing to normalize.
+  if root:sub(1, 1) == "/" and root:sub(-1) ~= "/" and not path:find("^[/~]")
+    and not path:find("//", 1, true) and not path:find("%f[^/%z]%.%.?%f[/%z]") and path ~= "" and path:sub(-1) ~= "/" then
+    return root .. "/" .. path
+  end
   if path:match("^/") then
     local absolute = vim.fn.fnamemodify(path, ":p"):gsub("/$", "")
     return absolute
@@ -103,6 +116,10 @@ end
 
 local function hash(text)
   return vim.fn.sha256(text)
+end
+
+local function clear_batch()
+  path_cache, head_cache, blob_cache, hunk_cache, content_cache = {}, {}, {}, {}, {}
 end
 
 local function positive_integer(value)
@@ -214,20 +231,55 @@ local function context_score(anchor, lines, start_line, end_line, normalize)
   return score
 end
 
+--- The numbers of the lines with each text.
+local function occurrences(lines, normalize)
+  local index = line_index[lines]
+  if not index then
+    index = {}
+    line_index[lines] = index
+  end
+  local kind = normalize and "normal" or "exact"
+  if not index[kind] then
+    local found = {}
+    for number, line in ipairs(lines) do
+      line = normalize and normalize_line(line) or line
+      local numbers = found[line]
+      if numbers then
+        numbers[#numbers + 1] = number
+      else
+        found[line] = { number }
+      end
+    end
+    index[kind] = found
+  end
+  return index[kind]
+end
+
 local function content_candidates(anchor, lines, normalize)
   local selected = anchor.selected or {}
   if #selected == 0 or #selected > #lines then
     return {}
   end
 
-  local candidates = {}
-  for start_line = 1, #lines - #selected + 1 do
-    local candidate = {}
-    for offset = 0, #selected - 1 do
-      table.insert(candidate, lines[start_line + offset])
+  -- Look only where the rarest of the lines is.
+  local found = occurrences(lines, normalize)
+  local rarest, rarest_offset
+  for offset, line in ipairs(selected) do
+    local numbers = found[normalize and normalize_line(line) or line]
+    if not numbers then
+      return {}
     end
-    if same_lines(candidate, selected, normalize) then
-      local end_line = start_line + #selected - 1
+    if not rarest or #numbers < #rarest then
+      rarest, rarest_offset = numbers, offset - 1
+    end
+  end
+
+  local candidates = {}
+  for _, number in ipairs(rarest) do
+    local start_line = number - rarest_offset
+    local end_line = start_line + #selected - 1
+    if start_line >= 1 and end_line <= #lines
+      and (#selected == 1 or same_lines(vim.list_slice(lines, start_line, end_line), selected, normalize)) then
       table.insert(candidates, {
         line_start = start_line,
         line_end = end_line,
@@ -264,13 +316,17 @@ local function context_range(anchor, lines)
   local starts = content_candidates({ selected = before }, lines, false)
   local ends = content_candidates({ selected = after }, lines, false)
   local found
+  local limit = math.max(20, #(anchor.selected or {}) * 4)
+  -- Both are in the order of their lines, as they have no context of their own.
+  local next_end = 1
   for _, left in ipairs(starts) do
-    for _, right in ipairs(ends) do
-      local first, last = left.line_end + 1, right.line_start - 1
-      if last >= first - 1 and last - first < math.max(20, #(anchor.selected or {}) * 4) then
-        if found then return nil end
-        found = { line_start = first, line_end = last, status = last < first and "deleted" or "modified" }
-      end
+    local first = left.line_end + 1
+    while ends[next_end] and ends[next_end].line_start < first do next_end = next_end + 1 end
+    for index = next_end, #ends do
+      local last = ends[index].line_start - 1
+      if last - first >= limit then break end
+      if found then return nil end
+      found = { line_start = first, line_end = last, status = last < first and "deleted" or "modified" }
     end
   end
   return found
@@ -333,39 +389,119 @@ local function parse_name_status(output, original_path)
   return nil
 end
 
+M._parse_name_status = parse_name_status
+
+local function on_disk(root, path)
+  local stat = vim.uv.fs_stat(absolute_path(root, path))
+  return stat ~= nil and stat.type == "file"
+end
+
+--- The renames known for the current commit of a project.
+local function renames_of(root)
+  if head_cache[root] == nil then
+    head_cache[root] = vim.trim(run_git(root, { "rev-parse", "HEAD" }) or "")
+    if not renames[root] or renames[root].head ~= head_cache[root] then
+      renames[root] = { head = head_cache[root], paths = {} }
+    end
+  end
+  return renames[root]
+end
+
+-- Only what was deleted or renamed. In a large repository the list of all
+-- differences from an old commit is long.
+local rename_options = { "-M", "--name-status", "-z", "--diff-filter=DR" }
+
+local function committed_renames_command(root, commit, head)
+  local command = { "git", "-C", root, "diff-tree", "-r" }
+  vim.list_extend(command, rename_options)
+  return vim.list_extend(command, { commit, head })
+end
+
+--- Look up where files went since the commits their comments were made at.
+--- Comparing two commits takes long in a large repository, so this is done for
+--- missing files only, several commits at a time, and once for each commit.
+---@param comments table[]
+local function find_renames(comments)
+  local wanted, order = {}, {}
+  for _, comment in ipairs(comments) do
+    local anchor = comment.anchor
+    if type(anchor) == "table" and anchor.base_commit and M.valid(comment) then
+      local root = comment_root(comment)
+      if not on_disk(root, anchor.path) then
+        local known = renames_of(root)
+        local key = root .. "\0" .. anchor.base_commit
+        if known.head ~= "" and known.paths[anchor.base_commit .. "\0" .. anchor.path] == nil then
+          if not wanted[key] then
+            wanted[key] = { root = root, commit = anchor.base_commit, paths = {} }
+            table.insert(order, wanted[key])
+          end
+          wanted[key].paths[anchor.path] = true
+        end
+      end
+    end
+  end
+  local at_once = 6
+  for first = 1, #order, at_once do
+    local jobs = {}
+    for index = first, math.min(#order, first + at_once - 1) do
+      local item = order[index]
+      jobs[index] = vim.system(committed_renames_command(item.root, item.commit, renames[item.root].head), { text = true })
+    end
+    for index, job in pairs(jobs) do
+      local item, result = order[index], job:wait()
+      for path in pairs(item.paths) do
+        -- A commit that is not in this clone tells nothing.
+        local mapped = result.code == 0 and M._parse_name_status(result.stdout, path)
+        if mapped == nil or result.code ~= 0 then mapped = path end
+        renames[item.root].paths[item.commit .. "\0" .. path] = mapped
+      end
+    end
+  end
+end
+
+--- Where a file is now. A file that is where it was needs no Git.
 local function resolve_path(anchor, root)
   local original_path = anchor.path
-  if not anchor.base_commit then
-    return path_available(root, original_path) and original_path or nil
-  end
-
-  local cache_key = root .. "\0" .. anchor.base_commit .. "\0" .. original_path
+  local cache_key = root .. "\0" .. (anchor.base_commit or "") .. "\0" .. original_path
   if path_cache[cache_key] ~= nil then
     return path_cache[cache_key] or nil
   end
 
-  local diff_key = root .. "\0" .. anchor.base_commit
-  local output = diff_cache[diff_key]
-  if output == nil then
-    output = run_git(root, { "diff", "-M", "--name-status", "-z", anchor.base_commit }) or false
-    diff_cache[diff_key] = output
+  local function find()
+    if on_disk(root, original_path) then
+      return original_path
+    end
+    if not anchor.base_commit then
+      return path_available(root, original_path) and original_path or nil
+    end
+    local path = renames_of(root).paths[anchor.base_commit .. "\0" .. original_path]
+    if path == nil then
+      find_renames({ { file = original_path, line_start = 1, line_end = 1, root = root, anchor = anchor } })
+      path = renames_of(root).paths[anchor.base_commit .. "\0" .. original_path]
+    end
+    if path == false then
+      return nil
+    end
+    path = path or original_path
+    if on_disk(root, path) then
+      return path
+    end
+    -- Renamed or deleted since the last commit
+    local diff_key = root .. "\0worktree"
+    if path_cache[diff_key] == nil then
+      path_cache[diff_key] = run_git(root, vim.list_extend({ "diff" }, vim.list_extend(vim.deepcopy(rename_options), { "HEAD" })))
+        or ""
+    end
+    local mapped = parse_name_status(path_cache[diff_key], path)
+    if mapped == false then
+      return nil
+    end
+    return mapped or (path_available(root, path) and path) or nil
   end
-  output = output or nil
-  local mapped, kind = parse_name_status(output, original_path)
-  if mapped == false or kind == "D" then
-    path_cache[cache_key] = false
-    return nil
-  end
-  if mapped then
-    path_cache[cache_key] = mapped
-    return mapped
-  end
-  if path_available(root, original_path) then
-    path_cache[cache_key] = original_path
-    return original_path
-  end
-  path_cache[cache_key] = false
-  return nil
+
+  local path = find()
+  path_cache[cache_key] = path or false
+  return path
 end
 
 local function find_buffer(root, path)
@@ -417,11 +553,17 @@ local function diff_projection(anchor, base_text, target_text)
     return nil
   end
 
-  local hunks = diff_function()(base_text, target_text, {
-    result_type = "indices",
-    algorithm = "histogram",
-    linematch = true,
-  })
+  -- Many comments can be on one file.
+  hunk_cache[base_text] = hunk_cache[base_text] or {}
+  local hunks = hunk_cache[base_text][target_text]
+  if not hunks then
+    hunks = diff_function()(base_text, target_text, {
+      result_type = "indices",
+      algorithm = "histogram",
+      linematch = true,
+    })
+    hunk_cache[base_text][target_text] = hunks
+  end
   local first, last = anchor.base_line_start, anchor.base_line_end
   local cursor, delta, changed = 1, 0, false
   local line_start, line_end
@@ -731,9 +873,7 @@ function M.resolve(comment, preserve_cache)
     return resolution(comment, nil, "invalid-anchor")
   end
   if not preserve_cache then
-    path_cache = {}
-    diff_cache = {}
-    content_cache = {}
+    clear_batch()
   end
   if utils.is_file_comment(comment) then
     return resolve_file(comment)
@@ -769,7 +909,10 @@ function M.resolve(comment, preserve_cache)
     return resolution(comment, path, "missing-file")
   end
 
-  if anchor.buffer_hash and hash(target.text) == anchor.buffer_hash then
+  if anchor.buffer_hash and not target.hash then
+    target.hash = hash(target.text)
+  end
+  if anchor.buffer_hash and target.hash == anchor.buffer_hash then
     local exact = resolution(
       comment,
       path,
@@ -800,7 +943,11 @@ function M.resolve(comment, preserve_cache)
 
   local projected = nil
   if anchor.base_blob and anchor.base_line_start then
-    local base_text = run_git(root, { "cat-file", "blob", anchor.base_blob })
+    local blob_key = root .. "\0" .. anchor.base_blob
+    if blob_cache[blob_key] == nil then
+      blob_cache[blob_key] = run_git(root, { "cat-file", "blob", anchor.base_blob }) or false
+    end
+    local base_text = blob_cache[blob_key]
     if base_text then
       projected = diff_projection(anchor, base_text, target.text)
     end
@@ -850,9 +997,8 @@ function M.resolve_all(comments)
   -- A checkout or working-tree rename may have happened since the previous UI
   -- refresh. Keep caching scoped to this batch so comments sharing an anchor do
   -- not repeat Git work without retaining stale path mappings across refreshes.
-  path_cache = {}
-  diff_cache = {}
-  content_cache = {}
+  clear_batch()
+  find_renames(comments)
   local resolved = {}
   local threads = {}
   for _, comment in ipairs(comments) do
@@ -979,10 +1125,16 @@ function M.detach_buffer(bufnr)
 end
 
 function M.invalidate_cache()
-  path_cache = {}
-  diff_cache = {}
+  clear_batch()
   root_cache = {}
-  content_cache = {}
+end
+
+--- What was found out about renames, for the next worker.
+---@param known table?
+---@return table
+function M.renames(known)
+  renames = known or renames
+  return renames
 end
 
 function M.clear()
@@ -992,15 +1144,12 @@ function M.clear()
     end
   end
   live = {}
-  path_cache = {}
-  diff_cache = {}
+  clear_batch()
   root_cache = {}
   buffer_cache = {}
-  content_cache = {}
 end
 
 M._content_candidates = content_candidates
 M._diff_projection = diff_projection
-M._parse_name_status = parse_name_status
 
 return M

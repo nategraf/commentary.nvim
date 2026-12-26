@@ -1,5 +1,9 @@
 local M = {}
 local generation, running, pending = 0, false, nil
+-- Files whose loaded text the worker needs, because there are comments on them
+local wanted = {} ---@type table<string, true>
+-- Buffers up to this size are sent without asking.
+local small = 256 * 1024
 local runtime = vim.fn.fnamemodify(debug.getinfo(1, "S").source:sub(2), ":h:h:h")
 
 --- Look up the comments of workspaces: { root, directory, comments, evidence }
@@ -21,14 +25,16 @@ function M.request(workspaces, callback, options)
         local name = vim.api.nvim_buf_get_name(bufnr)
         if name ~= "" then
           ticks[bufnr] = { tick = vim.api.nvim_buf_get_changedtick(bufnr), name = name, endofline = vim.bo[bufnr].endofline }
-          table.insert(buffers, { name = name, lines = vim.api.nvim_buf_get_lines(bufnr, 0, -1, false),
-            endofline = vim.bo[bufnr].endofline })
+          local send = wanted[name]
+            or vim.api.nvim_buf_get_offset(bufnr, vim.api.nvim_buf_line_count(bufnr)) <= small
+          table.insert(buffers, { name = name, endofline = vim.bo[bufnr].endofline,
+            lines = send and vim.api.nvim_buf_get_lines(bufnr, 0, -1, false) or nil })
         end
       end
     end
     local request = { runtime = runtime, cwd = cwd, buffers = buffers,
       workspaces = current.workspaces, config = require("commentary.config").get_all(),
-      recover = current.options.recover }
+      renames = require("commentary.anchor").renames(), recover = current.options.recover }
     -- Config can contain functions (sorters etc.). Only storage configuration
     -- is relevant to the worker and must cross the JSON boundary.
     request.config = { comment = { storage = request.config.comment.storage } }
@@ -50,7 +56,12 @@ function M.request(workspaces, callback, options)
             M.request(current.workspaces, current.callback, current.options)
           elseif result.code == 0 then
             local ok, decoded = pcall(vim.json.decode, result.stdout)
-            if ok and type(decoded) == "table" and type(decoded.workspaces) == "table" then
+            if ok and type(decoded) == "table" and #(decoded.missing or {}) > 0 then
+              -- There are comments on large buffers that it only got the names of.
+              for _, name in ipairs(decoded.missing) do wanted[name] = true end
+              M.request(current.workspaces, current.callback, current.options)
+            elseif ok and type(decoded) == "table" and type(decoded.workspaces) == "table" then
+              require("commentary.anchor").renames(decoded.renames)
               local applied, err = pcall(current.callback, decoded)
               if not applied then failed(tostring(err)) end
             else failed("invalid worker response") end

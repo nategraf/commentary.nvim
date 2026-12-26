@@ -289,6 +289,18 @@ function M.format_comment_as_markdown(comment)
   return M.format_thread_as_markdown({ comment })
 end
 
+--- The names of the review files in a directory, in order.
+local function review_files(dir)
+  local names = {}
+  for name, kind in vim.fs.dir(dir) do
+    if kind ~= "directory" and name:match("^[^.].*%.md$") then
+      table.insert(names, name)
+    end
+  end
+  table.sort(names)
+  return names
+end
+
 --- The storage in one directory. Repeated calls return the same storage.
 ---@param dir string
 ---@return table store
@@ -301,6 +313,7 @@ function M.open(dir)
   stores[dir] = store
   local comments_cache = nil
   local cache_timestamp = 0
+  local versions = {} ---@type table<string, string> Root ID to what identifies the contents of its file
 
   --- Load all comments from storage directory
   ---@return table[]
@@ -317,12 +330,16 @@ function M.open(dir)
     end
 
     local comments = {}
-
-    -- Read all .md files in the directory
-    local files = vim.fn.glob(dir .. "/*.md", false, true)
-    for _, filepath in ipairs(files) do
+    versions = {}
+    for _, name in ipairs(review_files(dir)) do
+      local path = dir .. "/" .. name
+      local stat = vim.uv.fs_stat(path)
       -- A file may be deleted since it was listed, or be claimed but still empty.
-      vim.list_extend(comments, parse_comment_from_file(atomic.read(filepath) or "", vim.fs.basename(filepath)))
+      local thread = parse_comment_from_file(stat and atomic.read(path) or "", name)
+      if thread[1] then
+        versions[thread[1].id] = table.concat({ stat.ino, stat.size, stat.mtime.sec, stat.mtime.nsec }, "-")
+        vim.list_extend(comments, thread)
+      end
     end
 
     -- Update cache
@@ -336,6 +353,31 @@ function M.open(dir)
   local function invalidate_cache()
     comments_cache = nil
     cache_timestamp = 0
+  end
+
+  --- Whether nobody changed the directory since the comments were loaded.
+  local function is_cached()
+    return comments_cache ~= nil and vim.fn.getftime(dir) <= cache_timestamp
+  end
+
+  --- Put a thread that was just written into the loaded comments, instead of
+  --- reading every file again.
+  ---@param root_id string
+  ---@param thread table[] Empty when it was deleted
+  local function remember(root_id, thread)
+    local comments, placed = {}, false
+    local function place()
+      placed = true
+      vim.list_extend(comments, thread)
+    end
+    for _, comment in ipairs(comments_cache) do
+      local id = comment.parent_id or comment.id
+      if not placed and id .. ".md" >= root_id .. ".md" then place() end
+      if id ~= root_id then table.insert(comments, comment) end
+    end
+    if not placed then place() end
+    comments_cache = comments
+    cache_timestamp = vim.fn.getftime(dir)
   end
 
   local function path_of(root_id)
@@ -368,6 +410,7 @@ function M.open(dir)
   function store.change(id, edit)
     local root_id = root_of(id)
     local filepath = path_of(root_id)
+    local cached = is_cached()
     local acquired, thread, reason, current = lock.with(dir, function()
       for _ = 1, 5 do
         local content = atomic.read(filepath)
@@ -379,22 +422,27 @@ function M.open(dir)
         if not after then
           return nil, why, comment
         end
-        local written, conflict
+        local written, conflict, new_content
         if #after == 0 then
           conflict = atomic.read(filepath) ~= content
           written = not conflict and vim.uv.fs_unlink(filepath)
         else
-          written, conflict = atomic.write(filepath, M.format_thread_as_markdown(after), content)
+          new_content = M.format_thread_as_markdown(after)
+          written, conflict = atomic.write(filepath, new_content, content)
         end
         if written then
-          return after
+          return new_content and parse_comment_from_file(new_content, root_id .. ".md") or {}
         elseif not conflict then
           return nil, "failed"
         end
       end
       return nil, "changed"
     end)
-    invalidate_cache()
+    if thread and cached then
+      remember(root_id, thread)
+    else
+      invalidate_cache()
+    end
     if not acquired then
       return nil, "locked"
     end
@@ -455,6 +503,7 @@ function M.open(dir)
 
     -- For new comments (not replies), create a new file
     ensure_storage_dir()
+    local cached = is_cached()
     local claimed = not comment_data.id
     local filename = claimed and claim_new_filename(dir) or (comment_data.id .. ".md")
     comment_data.id = parse_id(filename)
@@ -466,7 +515,11 @@ function M.open(dir)
     local ok, formatted_text = pcall(M.format_comment_as_markdown, comment_data)
 
     if ok and atomic.write(filepath, formatted_text) then
-      invalidate_cache()
+      if cached then
+        remember(comment_data.id, parse_comment_from_file(formatted_text, filename))
+      else
+        invalidate_cache()
+      end
       return comment_data.id
     else
       -- Do not leave the empty file that held the name
@@ -503,6 +556,14 @@ function M.open(dir)
   ---@return table[]
   function store.get_all()
     return load_comments()
+  end
+
+  --- The versions of the files at the last complete read. A thread is unchanged
+  --- as long as its version is.
+  ---@return table<string, string> versions By ID of the root comment
+  function store.versions()
+    load_comments()
+    return versions
   end
 
   --- Get a specific comment by ID
@@ -544,8 +605,8 @@ function M.open(dir)
   function store.clear()
     if vim.fn.isdirectory(dir) == 1 then
       local acquired = lock.with(dir, function()
-        for _, filepath in ipairs(vim.fn.glob(dir .. "/*.md", false, true)) do
-          vim.fn.delete(filepath)
+        for _, name in ipairs(review_files(dir)) do
+          vim.uv.fs_unlink(dir .. "/" .. name)
         end
       end)
       if not acquired then

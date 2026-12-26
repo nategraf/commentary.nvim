@@ -15,6 +15,8 @@ local utils = require("commentary.utils")
 ---@field storage table Storage backend that holds its comments
 ---@field known table<string, table>? Comments already reported, by ID; nil until the first load
 ---@field snapshot table[]? Comments with their current locations, from the last background lookup
+---@field sources table<string, table>? The stored comments that the snapshot is from, by ID
+---@field threads table<string, { id: string, version: string, comments: table[] }>? As last read by the worker
 ---@field evidence table? Recovered history of its comments
 
 local function file_backend()
