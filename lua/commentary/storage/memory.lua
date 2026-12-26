@@ -30,9 +30,10 @@ function M.add(comment_data)
 
   -- Add metadata
   if not comment_data.id then
-    -- Use a more reliable ID generation to avoid collisions
+    -- The count keeps IDs unique within the session, however fast comments are added
+    session.count = (session.count or 0) + 1
     local ms = vim.fn.reltimefloat(vim.fn.reltime()) * 1000
-    comment_data.id = string.format("%d_%03d_%04d", vim.fn.localtime(), ms % 1000, math.random(1000, 9999))
+    comment_data.id = string.format("%d_%03d_%d", vim.fn.localtime(), ms % 1000, session.count)
   end
   comment_data.timestamp = comment_data.timestamp or os.time()
   if not comment_data.parent_id then comment_data.thread_id = comment_data.id .. "_thread" end

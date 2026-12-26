@@ -27,15 +27,19 @@ local function get_storage_dir()
   return storage_dir
 end
 
---- Generate filename for a comment
----@param comment_data table
----@return string
-local function get_comment_filename(comment_data)
-  if comment_data.id then
-    return comment_data.id .. ".md"
+--- Claim a new file named after the current time. Names only go down to the
+--- millisecond, so a comment that finds its name taken gets a number after it.
+---@param dir string
+---@return string filename
+local function claim_new_filename(dir)
+  local base = parse_id(utils.generate_auto_save_filename())
+  local filename = base .. ".md"
+  local suffix = 1
+  while not atomic.claim(dir .. "/" .. filename) do
+    suffix = suffix + 1
+    filename = base .. "-" .. suffix .. ".md"
   end
-
-  return utils.generate_auto_save_filename()
+  return filename
 end
 
 --- Parse comment from file content
@@ -340,20 +344,23 @@ function M.add(comment_data)
 
   -- For new comments (not replies), create a new file
   local dir = ensure_storage_dir()
-  local filename = get_comment_filename(comment_data)
+  local claimed = not comment_data.id
+  local filename = claimed and claim_new_filename(dir) or (comment_data.id .. ".md")
   comment_data.id = parse_id(filename)
   if not comment_data.parent_id then comment_data.thread_id = comment_data.id .. "_thread" end
 
   local filepath = dir .. "/" .. filename
 
   -- Format the comment with full context
-  local formatted_text = M.format_comment_as_markdown(comment_data)
+  local ok, formatted_text = pcall(M.format_comment_as_markdown, comment_data)
 
-  if atomic.write(filepath, formatted_text) then
+  if ok and atomic.write(filepath, formatted_text) then
     invalidate_cache()
     return comment_data.id
   else
-    error("Failed to save comment to file")
+    -- Do not leave the empty file that held the name
+    if claimed then vim.uv.fs_unlink(filepath) end
+    error(ok and "Failed to save comment to file" or formatted_text, 0)
   end
 end
 

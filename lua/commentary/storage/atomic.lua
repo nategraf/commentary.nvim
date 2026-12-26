@@ -38,4 +38,19 @@ function M.write(path, content)
   return ok
 end
 
+--- Claim a path that does not exist yet by creating it empty. Only one caller
+--- can claim a path, even when several Neovim processes share the directory.
+---@param path string
+---@return boolean claimed False when something already exists there
+function M.claim(path)
+  -- 0600, the mode M.write gives a new file
+  local fd, err, code = vim.uv.fs_open(path, "wx", 384)
+  if fd then
+    vim.uv.fs_close(fd)
+    return true
+  end
+  if code == "EEXIST" then return false end
+  error("Cannot create review file " .. path .. ": " .. tostring(err))
+end
+
 return M

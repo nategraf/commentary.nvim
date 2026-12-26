@@ -14,6 +14,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Telescope previews of comments and threads are rendered by md-mode.nvim.
 
 ### Fixed
+- Comments added within the same millisecond, by a script or by two Neovim processes, no longer overwrite each other.
 - Comments on lines hidden by another plugin, such as the source of a drawn diagram, can be reached, opened, and edited from the visible line; commenting there covers the whole hidden block.
 - A relative storage directory resolves from the project root even when it already exists, so candidate searches skip review files.
 - Comment input and comment views open beside the commented text instead of over it when lines wrap, carry virtual lines, or are concealed.
