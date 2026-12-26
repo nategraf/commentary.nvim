@@ -82,11 +82,15 @@ local function threads_of(comments)
       end
       return (a.timestamp or 0) < (b.timestamp or 0)
     end)
-    thread.first, thread.last = thread.comments[1].line_start, thread.comments[1].line_end
+    -- Threads on the whole file are at its top.
+    thread.on_file = require("commentary.utils").is_file_comment(thread.comments[1])
+    thread.first, thread.last = thread.comments[1].line_start or 1, thread.comments[1].line_end or 1
   end
   table.sort(threads, function(a, b)
     if a.first ~= b.first then
       return a.first < b.first
+    elseif a.on_file ~= b.on_file then
+      return a.on_file
     end
     return (a.comments[1].timestamp or 0) < (b.comments[1].timestamp or 0)
   end)
@@ -104,6 +108,9 @@ local function thread_lines(thread, width)
     local meta = comment.author or "Unknown"
     if comment.timestamp then
       meta = meta .. " · " .. os.date("%b %d %H:%M", comment.timestamp)
+    end
+    if thread.on_file and index == 1 then
+      meta = meta .. " · on the file"
     end
     table.insert(lines, { indent .. meta, "CommentaryMarginMeta" })
   end

@@ -111,9 +111,11 @@ end
 
 --- Reject malformed metadata without hiding the comment or crashing a batch.
 function M.valid(comment)
-  if type(comment.file) ~= "string" or comment.file == "" or comment.file:find("\0", 1, true)
-    or not positive_integer(comment.line_start) or not positive_integer(comment.line_end)
-    or comment.line_end < comment.line_start then
+  if type(comment.file) ~= "string" or comment.file == "" or comment.file:find("\0", 1, true) then
+    return false
+  end
+  if not utils.is_file_comment(comment) and (not positive_integer(comment.line_start) or not positive_integer(comment.line_end)
+    or comment.line_end < comment.line_start) then
     return false
   end
   local stored = comment.anchor
@@ -465,9 +467,11 @@ end
 local function resolution(comment, path, status, line_start, line_end, bufnr)
   local resolved = vim.deepcopy(comment)
   resolved.file = type(path or comment.file) == "string" and (path or comment.file) or ""
-  resolved.line_start = positive_integer(line_start or comment.line_start) and (line_start or comment.line_start) or 1
-  resolved.line_end = positive_integer(line_end or comment.line_end) and (line_end or comment.line_end) or resolved.line_start
-  resolved.line_end = math.max(resolved.line_start, resolved.line_end)
+  if not utils.is_file_comment(comment) then
+    resolved.line_start = positive_integer(line_start or comment.line_start) and (line_start or comment.line_start) or 1
+    resolved.line_end = positive_integer(line_end or comment.line_end) and (line_end or comment.line_end) or resolved.line_start
+    resolved.line_end = math.max(resolved.line_start, resolved.line_end)
+  end
   resolved.anchor_resolved = status == "attached" or status == "modified"
   resolved.anchor_status = resolved.anchor_resolved and "attached" or "detached"
   resolved.anchor_reason = status
@@ -600,7 +604,7 @@ local function live_resolution(comment)
 end
 
 local function bind_extmark(comment)
-  if not comment.anchor_resolved or not comment.anchor_bufnr then
+  if not comment.anchor_resolved or not comment.anchor_bufnr or utils.is_file_comment(comment) then
     return
   end
   local key = anchor_key(comment)
@@ -697,6 +701,27 @@ function M.capture(context)
   }
 end
 
+--- Capture where a file is, for a comment on the whole file. Git can tell where
+--- the file went if it is renamed later.
+---@param bufnr integer
+---@param root string? Project that stores the comment
+---@return table
+function M.capture_file(bufnr, root)
+  local name = vim.api.nvim_buf_get_name(bufnr)
+  root = root or require("commentary.workspace").root_for(name)
+  local commit = git_root(name) == root and run_git(root, { "rev-parse", "HEAD" }) or nil
+  return { version = 1, path = relative_path(root, name), base_commit = commit and vim.trim(commit) }
+end
+
+local function resolve_file(comment)
+  local root = comment_root(comment)
+  local path = resolve_path(comment.anchor or { path = comment.file }, root)
+  if path and path_available(root, path) then
+    return resolution(comment, path, "attached", nil, nil, find_buffer(root, path))
+  end
+  return resolution(comment, path or nil, "missing-file")
+end
+
 --- Resolve a stored comment against the current checkout or live buffer.
 ---@param comment table
 ---@param preserve_cache boolean? Keep the current batch's Git path cache
@@ -709,6 +734,9 @@ function M.resolve(comment, preserve_cache)
     path_cache = {}
     diff_cache = {}
     content_cache = {}
+  end
+  if utils.is_file_comment(comment) then
+    return resolve_file(comment)
   end
   local live_comment = live_resolution(comment)
   if live_comment then

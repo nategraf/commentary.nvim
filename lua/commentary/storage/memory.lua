@@ -143,7 +143,7 @@ end
 function M.get_at_location(file, line)
   local results = {}
   for _, comment in ipairs(session.comments) do
-    if comment.file == file and line >= comment.line_start and line <= comment.line_end then
+    if comment.file == file and comment.line_start and line >= comment.line_start and line <= comment.line_end then
       table.insert(results, vim.deepcopy(comment))
     end
   end

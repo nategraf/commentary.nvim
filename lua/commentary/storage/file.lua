@@ -139,6 +139,13 @@ local function parse_comment_from_file(content, filename)
     anchor = ok and type(decoded) == "table" and decoded or frontmatter.anchor
   end
 
+  -- Without lines, the comment is about the file.
+  local scope = frontmatter.scope
+  if not scope and not frontmatter.line_start and not frontmatter.line_end then
+    scope = "file"
+  end
+  local on_file = scope == "file"
+
   -- The commented lines, in a fence longer than any inside them.
   local context_lines, fence = {}, nil
   while lines[index] and (fence or not (lines[index] == "## Comments" or lines[index] == "## Comment Thread")) do
@@ -177,10 +184,10 @@ local function parse_comment_from_file(content, filename)
         id = #comments == 0 and base_id or nil,
         -- Each file is one linear thread, so every later comment is a reply.
         parent_id = #comments > 0 and base_id or nil,
-        scope = frontmatter.scope,
+        scope = scope,
         file = frontmatter.file or "",
-        line_start = tonumber(frontmatter.line_start) or 0,
-        line_end = tonumber(frontmatter.line_end) or 0,
+        line_start = not on_file and (tonumber(frontmatter.line_start) or 0) or nil,
+        line_end = not on_file and (tonumber(frontmatter.line_end) or 0) or nil,
         author = author or vim.fn.expand("$USER"),
         timestamp = parse_time(time) or os.time(),
         context_lines = context_lines,
@@ -557,7 +564,7 @@ function M.open(dir)
     local comments = load_comments()
 
     for _, comment in ipairs(comments) do
-      if comment.file == file and line >= comment.line_start and line <= comment.line_end then
+      if comment.file == file and comment.line_start and line >= comment.line_start and line <= comment.line_end then
         table.insert(results, vim.deepcopy(comment))
       end
     end

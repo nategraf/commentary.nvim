@@ -10,72 +10,77 @@ local margin = require("commentary.margin")
 local ns_virtual_text = vim.api.nvim_create_namespace("CommentaryVirtualText")
 local ns_context = vim.api.nvim_create_namespace("commentary_context")
 
---- Add a comment at the current location
----@param context_lines number? Number of context lines
-function M.add(context_lines)
-  -- Get the current selection context
-  local context = utils.get_selection_context(context_lines)
-  local captured_anchor = anchor.capture(context)
-
-  -- Create namespace for highlighting
-  local bufnr = vim.api.nvim_get_current_buf()
-
-  -- Clear previous highlights
-  vim.api.nvim_buf_clear_namespace(bufnr, ns_context, 0, -1)
-
-  -- Highlight the context range (always highlight at least the current line/selection)
-  for line = context.line_start - 1, context.line_end - 1 do
-    vim.api.nvim_buf_add_highlight(bufnr, ns_context, "Visual", line, 0, -1)
-  end
-
+--- Ask for the text of a new comment, and add it.
+---@param data table The comment without its text
+---@param context table? For the place of the input window
+---@param title string?
+---@param on_close fun()?
+local function ask(data, context, title, on_close)
   local saved_id
-
-  -- Show input UI and get comment text
   ui.show_comment_input(function(comment_text)
-    -- Clear highlights when done
-    vim.api.nvim_buf_clear_namespace(bufnr, ns_context, 0, -1)
-
+    if on_close then on_close() end
     if not comment_text or comment_text == "" then
       return false
     end
 
     if saved_id then
-      local ok, reason = state.update_comment(saved_id, { comment = comment_text }, context.root)
+      local ok, reason = state.update_comment(saved_id, { comment = comment_text }, data.root)
       return ok, "The comment was not saved: " .. require("commentary.storage.edits").explain(reason)
     end
 
     -- Always create a new comment (new thread)
-    local comment_data = {
-      file = context.file,
-      root = context.root,
-      line_start = context.line_start,
-      line_end = context.line_end,
-      comment = comment_text,
-      context_lines = context.lines,
-      anchor = captured_anchor,
-    }
-
-    -- Add to state (state will handle UI refresh)
+    local comment_data = vim.tbl_extend("force", data, { comment = comment_text })
     saved_id = state.add_comment(comment_data)
 
     -- Copy to clipboard if enabled
-    local config = require("commentary.config")
-    if config.get("comment.auto_copy_on_add") and comment_data then
-      local formatter = require("commentary.formatter")
-      local formatted_text = formatter.format({ comment_data })
-      utils.copy_to_clipboard(formatted_text)
+    if require("commentary.config").get("comment.auto_copy_on_add") then
+      utils.copy_to_clipboard(require("commentary.formatter").format({ comment_data }))
     end
 
-    vim.notify(
-      string.format(
-        "Comment added to %s:%d%s",
-        utils.display_file(context),
-        context.line_start,
-        context.line_start ~= context.line_end and "-" .. context.line_end or ""
-      )
-    )
+    vim.notify("Comment added to " .. utils.location(data))
     return saved_id ~= nil
-  end, context)
+  end, context, title)
+end
+
+--- Add a comment at the current location
+---@param context_lines number? Number of context lines
+function M.add(context_lines)
+  -- Get the current selection context
+  local context = utils.get_selection_context(context_lines)
+  local bufnr = context.bufnr
+
+  -- Highlight the context range (always highlight at least the current line/selection)
+  vim.api.nvim_buf_clear_namespace(bufnr, ns_context, 0, -1)
+  for line = context.line_start - 1, context.line_end - 1 do
+    vim.api.nvim_buf_add_highlight(bufnr, ns_context, "Visual", line, 0, -1)
+  end
+
+  ask({
+    file = context.file,
+    root = context.root,
+    line_start = context.line_start,
+    line_end = context.line_end,
+    context_lines = context.lines,
+    anchor = anchor.capture(context),
+  }, context, nil, function()
+    if vim.api.nvim_buf_is_valid(bufnr) then
+      vim.api.nvim_buf_clear_namespace(bufnr, ns_context, 0, -1)
+    end
+  end)
+end
+
+--- Add a comment on the current file as a whole
+function M.add_to_file()
+  local bufnr = vim.api.nvim_get_current_buf()
+  local name = vim.api.nvim_buf_get_name(bufnr)
+  if name == "" or vim.bo[bufnr].buftype ~= "" then
+    vim.notify("This buffer is not a file", vim.log.levels.WARN)
+    return
+  end
+  local root = require("commentary.workspace").root_for_buffer(bufnr)
+  local file = utils.normalize_path(name, root)
+  ask({ scope = "file", file = file, root = root, anchor = anchor.capture_file(bufnr, root) }, nil,
+    " Comment on " .. vim.fn.fnamemodify(name, ":t") .. " (C-CR to submit) ")
 end
 
 -- Forward declarations
@@ -177,7 +182,8 @@ add_signs = function(bufnr, comments, win)
   local lines = {}
   local line_count = vim.api.nvim_buf_line_count(bufnr)
   for _, comment in ipairs(comments) do
-    for line = math.max(1, comment.line_start), math.min(comment.line_end, line_count) do
+    -- A comment on the whole file has no line to mark.
+    for line = math.max(1, comment.line_start or 1), math.min(comment.line_end or 0, line_count) do
       -- A sign on a hidden line would not show.
       lines[win ~= -1 and utils.visible_line(win, line) or line] = true
     end
@@ -237,8 +243,8 @@ add_virtual_text = function(bufnr, comments, win)
   -- Group comments by line and thread for virtual text
   local threads_by_line = {}
   for _, comment in ipairs(comments) do
-    -- Only show on first line of range
-    local line = comment.line_start
+    -- Only show on first line of range, or of the file
+    local line = comment.line_start or 1
     if shown_in ~= -1 and line <= vim.api.nvim_buf_line_count(bufnr) then
       line = utils.visible_line(shown_in, line)
     end
@@ -278,6 +284,9 @@ add_virtual_text = function(bufnr, comments, win)
       local first_line = latest_comment.comment:match("^[^\n]*") or latest_comment.comment
       if #first_line > 40 then
         first_line = first_line:sub(1, 37) .. "..."
+      end
+      if utils.is_file_comment(latest_comment) then
+        first_line = "File: " .. first_line
       end
       text = config.prefix .. first_line
     end

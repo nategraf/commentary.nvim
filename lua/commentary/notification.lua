@@ -1,12 +1,5 @@
 local M = {}
 
-local function comment_location(comment)
-  local filename = vim.fn.fnamemodify(require("commentary.utils").display_file(comment), ":~:.")
-  local line = comment.line_start == comment.line_end and tostring(comment.line_start or 0)
-    or string.format("%d-%d", comment.line_start or 0, comment.line_end or 0)
-  return string.format("%s:%s", filename, line)
-end
-
 local function comment_preview(comment)
   local text = (comment.comment or ""):match("^[^\n]*") or ""
   local limit = require("commentary.config").get("notifications.max_preview_length") or 80
@@ -28,7 +21,7 @@ function M.notify_added(comments)
     message = string.format(
       "New review comment from %s at %s: %s",
       comment.author or "unknown author",
-      comment_location(comment),
+      require("commentary.utils").location(comment),
       comment_preview(comment)
     )
   else

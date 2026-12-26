@@ -9,6 +9,7 @@
 local M = {}
 
 local workspace = require("commentary.workspace")
+local utils = require("commentary.utils")
 
 local workspaces = {} ---@type CommentaryWorkspace[] the current directory's first
 local initialized = false
@@ -20,6 +21,7 @@ local recover_history = false
 
 local function comment_fingerprint(comment)
   return vim.json.encode({
+    scope = comment.scope,
     file = comment.file,
     line_start = comment.line_start,
     line_end = comment.line_end,
@@ -483,14 +485,20 @@ function M.reattach_thread(thread_id, context, expected, root)
   end
   if not is_expected(data.root_comment) then return false end
   local destination = context.root or workspace.root_for(vim.api.nvim_buf_get_name(context.bufnr))
-  local captured = require("commentary.anchor").capture(vim.tbl_extend("force", context, { root = destination }))
-  local updates = {
-    file = captured.path,
-    line_start = context.line_start,
-    line_end = context.line_end,
-    context_lines = context.lines,
-    anchor = captured,
-  }
+  local updates
+  if utils.is_file_comment(data.root_comment) then
+    local captured = require("commentary.anchor").capture_file(context.bufnr, destination)
+    updates = { file = captured.path, anchor = captured }
+  else
+    local captured = require("commentary.anchor").capture(vim.tbl_extend("force", context, { root = destination }))
+    updates = {
+      file = captured.path,
+      line_start = context.line_start,
+      line_end = context.line_end,
+      context_lines = context.lines,
+      anchor = captured,
+    }
+  end
   local space = workspace_for_change(data.root_comment.root)
   local changed = { space }
   if destination ~= space.root then
@@ -661,12 +669,24 @@ function M.get_comments_at_location(file, line, last)
   local anchor = require("commentary.anchor")
   local path = anchor.absolute_file(file)
   for _, comment in ipairs(M.get_comments()) do
-    if anchor.is_attached(comment) and last >= comment.line_start and line <= comment.line_end
+    if anchor.is_attached(comment) and comment.line_start and last >= comment.line_start and line <= comment.line_end
       and anchor.absolute_file(comment.file, comment.root) == path then
       table.insert(results, comment)
     end
   end
   return results
+end
+
+--- Get the comments on a file as a whole
+---@param file string Absolute path, or a path from the project of the current directory
+---@return table[]
+function M.get_file_comments(file)
+  local anchor = require("commentary.anchor")
+  local path = anchor.absolute_file(file)
+  return vim.tbl_filter(function(comment)
+    return utils.is_file_comment(comment) and anchor.is_attached(comment)
+      and anchor.absolute_file(comment.file, comment.root) == path
+  end, M.get_comments())
 end
 
 --- Add a reply to a comment

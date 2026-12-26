@@ -75,20 +75,33 @@ function M.display_file(comment)
   return vim.fn.fnamemodify(comment.root .. "/" .. file, ":~:.")
 end
 
+--- Whether a comment is about its file as a whole. It has no lines then.
+---@param comment table
+---@return boolean
+function M.is_file_comment(comment)
+  return comment.scope == "file"
+end
+
 --- The lines of a comment, for people.
 ---@param comment table
 ---@return string
 function M.line_label(comment)
+  if M.is_file_comment(comment) then
+    return "file"
+  end
   if comment.line_start == comment.line_end then
     return tostring(comment.line_start or 0)
   end
   return string.format("%d-%d", comment.line_start or 0, comment.line_end or 0)
 end
 
---- The file and lines of a comment, for people.
+--- The file and lines of a comment, for people. Without lines if it is about the file.
 ---@param comment table
 ---@return string
 function M.location(comment)
+  if M.is_file_comment(comment) then
+    return M.display_file(comment)
+  end
   return M.display_file(comment) .. ":" .. M.line_label(comment)
 end
 

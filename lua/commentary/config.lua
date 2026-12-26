@@ -102,6 +102,11 @@ local defaults = {
       mode = { "n", "v" },
       key = "<leader>rc",
     },
+    -- Add a comment on the whole file
+    add_file_comment = {
+      mode = "n",
+      key = "<leader>rf",
+    },
     -- Preview review
     preview = {
       mode = "n",

@@ -3,8 +3,9 @@
 ---@field thread_id string Thread this comment belongs to
 ---@field parent_id string|nil Parent comment ID (nil for root comments)
 ---@field file string File path
----@field line_start number Start line
----@field line_end number End line
+---@field scope "file"|nil "file" for a comment on the whole file, which has no lines
+---@field line_start number? Start line
+---@field line_end number? End line
 ---@field comment string Comment text
 ---@field author string Comment author
 ---@field timestamp number Creation timestamp
@@ -52,6 +53,7 @@ function M.create_reply(parent_comment, reply_text, author)
     id = reply_id,
     thread_id = parent_comment.thread_id,
     parent_id = parent_comment.id, -- Keep for internal use, but not saved to frontmatter
+    scope = parent_comment.scope,
     file = parent_comment.file,
     line_start = parent_comment.line_start,
     line_end = parent_comment.line_end,

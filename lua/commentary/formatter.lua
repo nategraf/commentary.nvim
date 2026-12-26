@@ -72,15 +72,17 @@ local function format_markdown(comments)
     table.insert(lines, "")
 
     local file_comments = by_file[file]
-    -- Sort by line number
+    -- Comments on the file first, then by line number
     table.sort(file_comments, function(a, b)
-      return a.line_start < b.line_start
+      return (a.line_start or 0) < (b.line_start or 0)
     end)
 
     for _, comment in ipairs(file_comments) do
       -- Location header
       table.insert(headers, { row = #lines, comment = comment })
-      if comment.line_start == comment.line_end then
+      if comment.scope == "file" then
+        table.insert(lines, "### File")
+      elseif comment.line_start == comment.line_end then
         table.insert(lines, string.format("### Line %d", comment.line_start))
       else
         table.insert(lines, string.format("### Lines %d-%d", comment.line_start, comment.line_end))
@@ -117,7 +119,9 @@ local function format_minimal(comments)
   local lines = {}
   for _, comment in ipairs(comments) do
     local location
-    if comment.line_start == comment.line_end then
+    if comment.scope == "file" then
+      location = comment.file
+    elseif comment.line_start == comment.line_end then
       location = string.format("%s:L%d", comment.file, comment.line_start)
     else
       location = string.format("%s:L%d-%d", comment.file, comment.line_start, comment.line_end)
@@ -166,7 +170,7 @@ function M.format_single(comment, opts)
     -- Header with file and line info
     table.insert(
       lines,
-      string.format("%s## %s:%d-%d%s", colors.header, require("commentary.utils").display_file(comment), comment.line_start, comment.line_end, colors.reset)
+      string.format("%s## %s%s", colors.header, require("commentary.utils").location(comment), colors.reset)
     )
     table.insert(lines, "")
   end
@@ -218,7 +222,11 @@ function M.parse_markdown(content)
   local lines = vim.split(content, "\n", { plain = true })
   for index, line in ipairs(lines) do
     local first, last = line:match("^###%s+Lines?%s+(%d+)%-?(%d*)%s*$")
-    if not in_code_block and first then
+    if not in_code_block and line:match("^###%s+File%s*$") then
+      finish()
+      current = { row = index - 1, file = file, scope = "file", context_lines = {} }
+      text, seen_text = {}, false
+    elseif not in_code_block and first then
       finish()
       current = {
         row = index - 1,
@@ -244,6 +252,7 @@ function M.parse_markdown(content)
         in_code_block = not in_code_block
         in_context = in_code_block
           and not seen_text
+          and current.line_start ~= nil
           and vim.startswith(lines[index + 1] or "", current.line_start .. ":")
       end
       if not in_context and not (not seen_text and line:match("^%*%*Time%*%*:")) then

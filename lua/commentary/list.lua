@@ -22,7 +22,7 @@ local function delete_threads(selected, close_picker)
       count = count + 1 + #(item.data.replies or {})
       if #summaries < 5 then
         local text = (root.comment:match("^[^\n]*") or ""):sub(1, 80)
-        table.insert(summaries, string.format("%s:%d: %s", utils.display_file(root), root.line_start, text))
+        table.insert(summaries, utils.location(root) .. ": " .. text)
       end
     end
   end
@@ -151,14 +151,16 @@ end
 local function telescope_thread_entry_parts(thread_info)
   local root = thread_info.data.root_comment
   local filename = vim.fn.fnamemodify(utils.display_file(root), ":~:.")
-  local line = root.line_start == root.line_end and tostring(root.line_start)
-    or string.format("%d-%d", root.line_start, root.line_end)
+  local line = utils.line_label(root)
   local text = root.comment:match("^[^\n]*") or root.comment
   return filename, line, thread_count_label(thread_info.data), anchor_label(root) .. text
 end
 
 local function format_telescope_thread_entry(thread_info)
   local filename, line, count, text = telescope_thread_entry_parts(thread_info)
+  if utils.is_file_comment(thread_info.data.root_comment) then
+    return string.format("%s: %s%s", filename, count, text)
+  end
   return string.format("%s:%s: %s%s", filename, line, count, text)
 end
 
@@ -177,7 +179,7 @@ local function make_telescope_thread_displayer(entry_display)
     local filename, line, count, text = telescope_thread_entry_parts(entry.value)
     return displayer({
       { filename .. ":", "TelescopeResultsIdentifier" },
-      { line .. ": ", "TelescopeResultsNumber" },
+      { utils.is_file_comment(entry.value.data.root_comment) and " " or line .. ": ", "TelescopeResultsNumber" },
       { count, "CommentaryThreadCount" },
       { text, "TelescopeResultsComment" },
     })
@@ -204,8 +206,10 @@ local function jump_to_comment(comment)
     return false
   end
 
-  local line = math.max(1, math.min(comment.line_start, vim.api.nvim_buf_line_count(0)))
-  vim.api.nvim_win_set_cursor(0, { line, 0 })
+  if not utils.is_file_comment(comment) then
+    local line = math.max(1, math.min(comment.line_start, vim.api.nvim_buf_line_count(0)))
+    vim.api.nvim_win_set_cursor(0, { line, 0 })
+  end
   return true
 end
 
@@ -235,7 +239,7 @@ local function comment_to_qf_item(comment)
   local attached = anchor.is_attached(comment)
   return {
     filename = attached and absolute_file(comment) or "",
-    lnum = attached and comment.line_start or 0,
+    lnum = attached and (comment.line_start or 1) or 0,
     col = attached and 1 or 0,
     valid = attached and 1 or 0,
     text = anchor_label(comment) .. text,
@@ -316,7 +320,7 @@ function M.list_with_telescope()
     if a_file ~= b_file then
       return a_file < b_file
     end
-    return a.line_start < b.line_start
+    return (a.line_start or 0) < (b.line_start or 0)
   end)
 
   -- Create displayer
@@ -332,8 +336,7 @@ function M.list_with_telescope()
   local function make_display(entry)
     local comment = entry.value
     local filename = utils.display_file(comment)
-    local line_info = comment.line_start == comment.line_end and tostring(comment.line_start)
-      or string.format("%d-%d", comment.line_start, comment.line_end)
+    local line_info = utils.line_label(comment)
     local text = anchor_label(comment) .. (comment.comment:match("^[^\n]*") or comment.comment)
 
     return displayer({
@@ -352,7 +355,7 @@ function M.list_with_telescope()
           return {
             value = comment,
             display = make_display,
-            ordinal = string.format("%s:%d %s", utils.display_file(comment), comment.line_start, comment.comment),
+            ordinal = utils.location(comment) .. " " .. comment.comment,
             filename = absolute_file(comment),
             lnum = comment.line_start,
             col = 1,
@@ -401,7 +404,7 @@ function M.list_with_fzf_lua()
     if a_file ~= b_file then
       return a_file < b_file
     end
-    return a.line_start < b.line_start
+    return (a.line_start or 0) < (b.line_start or 0)
   end)
 
   -- Clean up any previous temp buffers
@@ -415,7 +418,7 @@ function M.list_with_fzf_lua()
 
   -- Create preview buffers for all comments
   local formatter = require("commentary.formatter")
-  local preview_buffers = {}
+  local preview_buffers, entries = {}, {}
   M._temp_buffers = {}
 
   for i, comment in ipairs(comments) do
@@ -452,16 +455,9 @@ function M.list_with_fzf_lua()
       return
     end
 
-    -- Find the matching comment based on the entry string
-    local filepath, line_num = entry_str:match("^([^:]+):(%d+)")
-    if not filepath or not line_num then
-      filepath, line_num = entry_str:match("^([^:]+):(%d+)%-")
-    end
-
-    -- Find matching comment by full path and line
     local matched_buffer = nil
     for i, c in ipairs(comments) do
-      if utils.display_file(c) == filepath and tostring(c.line_start):match(line_num) then
+      if entries[i] == entry_str then
         -- Store current comment info for title
         self.current_comment = c
         self.current_index = i
@@ -501,10 +497,7 @@ function M.list_with_fzf_lua()
   function CommentPreviewer:update_title(entry)
     -- Override the title update to show comment info instead of temp file name
     if self.current_comment then
-      local line_info = self.current_comment.line_start == self.current_comment.line_end
-          and tostring(self.current_comment.line_start)
-        or string.format("%d-%d", self.current_comment.line_start, self.current_comment.line_end)
-      local title = string.format("%s:%s", utils.display_file(self.current_comment), line_info)
+      local title = utils.location(self.current_comment)
       -- Don't apply title_fnamemodify - we want full path
       self.win:update_preview_title(" " .. title .. " ")
     else
@@ -514,15 +507,12 @@ function M.list_with_fzf_lua()
   end
 
   -- Create entries for display (use full path like yank function)
-  local entries = {}
   local comments_by_entry = {}
   for _, comment_data in ipairs(comments) do
-    local line_info = comment_data.line_start == comment_data.line_end and tostring(comment_data.line_start)
-      or string.format("%d-%d", comment_data.line_start, comment_data.line_end)
     local text = comment_data.comment:match("^[^\n]*") or comment_data.comment
 
     -- Use full path:line: format for display (same as yank)
-    local entry = string.format("%s:%s: %s%s", utils.display_file(comment_data), line_info, anchor_label(comment_data), text)
+    local entry = string.format("%s: %s%s", utils.location(comment_data), anchor_label(comment_data), text)
     table.insert(entries, entry)
     comments_by_entry[entry] = comment_data
   end
@@ -611,7 +601,7 @@ function M.list_threads_with_quickfix(sort_mode)
     local attached = anchor.is_attached(root_comment)
     table.insert(qf_items, {
       filename = attached and absolute_file(root_comment) or "",
-      lnum = attached and root_comment.line_start or 0,
+      lnum = attached and (root_comment.line_start or 1) or 0,
       col = attached and 1 or 0,
       valid = attached and 1 or 0,
       text = text,
@@ -649,18 +639,14 @@ function M.list_threads_with_fzf_lua(sort_mode)
   for _, thread_info in ipairs(picker_threads) do
     local root_comment = thread_info.data.root_comment
 
-    local line_info = root_comment.line_start == root_comment.line_end and tostring(root_comment.line_start)
-      or string.format("%d-%d", root_comment.line_start, root_comment.line_end)
-
     local preview_text = root_comment.comment:match("^[^\n]*") or root_comment.comment
     if #preview_text > 50 then
       preview_text = preview_text:sub(1, 47) .. "..."
     end
 
     local entry = string.format(
-      "%s:%s: %s%s%s",
-      utils.display_file(root_comment),
-      line_info,
+      "%s: %s%s%s",
+      utils.location(root_comment),
       thread_count_label(thread_info.data),
       anchor_label(root_comment),
       preview_text
@@ -758,9 +744,7 @@ function M.list_threads_with_fzf_lua(sort_mode)
     -- Override the title update to show thread info instead of temp file name
     if self.current_thread then
       local root = self.current_thread.root_comment
-      local line_info = root.line_start == root.line_end and tostring(root.line_start)
-        or string.format("%d-%d", root.line_start, root.line_end)
-      local title = string.format("%s:%s", utils.display_file(root), line_info)
+      local title = utils.location(root)
       -- Don't apply title_fnamemodify - we want full path
       self.win:update_preview_title(" " .. title .. " ")
     else

@@ -172,6 +172,7 @@ require('commentary').setup({
   keymaps = {
     clear = '<leader>rx',
     add_comment = '<leader>rc',
+    add_file_comment = '<leader>rf',
     preview = '<leader>rp',
     save = '<leader>rw',
 copy = '<leader>ry',
@@ -204,6 +205,7 @@ require('commentary').setup({
 -- Set up your own keymaps
 local cr = require('commentary')
 vim.keymap.set({'n', 'v'}, '<leader>rc', cr.add_comment, { desc = "Add review comment" })
+vim.keymap.set('n', '<leader>rf', cr.add_file_comment, { desc = "Add review comment on the file" })
 vim.keymap.set('n', '<leader>rp', cr.preview, { desc = "Preview review" })
 vim.keymap.set('n', '<leader>rw', cr.save, { desc = "Save review to file" })
 vim.keymap.set('n', '<leader>ry', cr.copy, { desc = "Copy review to clipboard" })
@@ -307,6 +309,7 @@ end
 | Command                      | Default Keymap | Description                                                 |
 | ---------------------------- | -------------- | ----------------------------------------------------------- |
 | `:CommentaryComment [lines]` | `<leader>rc`   | Add comment at cursor/selection with optional context lines |
+| `:CommentaryFileComment`     | `<leader>rf`   | Add a comment on the current file as a whole                |
 | `:CommentaryShowComment`     | `<leader>rs`   | Show comments at cursor position                            |
 | `:CommentaryList [sort]`     | `<leader>rl`   | List threads by `activity` or `file`                         |
 | `:[range]CommentaryReattach[!]` | —           | Reattach a thread here; `!` searches across the repository   |
@@ -333,6 +336,7 @@ end
 | Function                                            | Description                             |
 | --------------------------------------------------- | --------------------------------------- |
 | `require('commentary').add_comment(lines)`         | Add comment with optional context lines |
+| `require('commentary').add_file_comment()`         | Add a comment on the current file       |
 | `require('commentary').show_comment_at_cursor()`   | Show comments at cursor                 |
 | `require('commentary').list_comments()`            | List all comments                       |
 | `require('commentary').preview()`                  | Open preview window                     |
@@ -341,6 +345,17 @@ end
 | `require('commentary').clear()`                    | Clear all comments                      |
 | `require('commentary').delete_comment_at_cursor()` | Delete comment at cursor                |
 | `require('commentary').edit_comment_at_cursor()`   | Edit comment at cursor                  |
+
+### Comments on a Whole File
+
+`<leader>rf` adds a comment about the file rather than a line of it. It gets
+replies and appears in the pickers, the preview, and exports like any other, before
+the comments on lines. In the file it is announced at the end of the first line
+(or at the top of the margin), without a sign, and `[r` and `]r` pass over it.
+
+To show, answer, edit, or delete it, use the usual keys on any line that has no
+comment of its own. It follows the file when Git detects a rename;
+`:CommentaryReattach` moves it to the current file.
 
 ### Visual Mode Selection
 
@@ -365,7 +380,7 @@ The preview buffer is fully editable. You can:
 - Modify comment text directly
 - Delete entire comment sections
 - Reorder comments
-- Add a comment: `## path/to/file`, then `### Line 12`, then the text
+- Add a comment: `## path/to/file`, then `### Line 12` or `### File`, then the text
 - Save with `:w` to update the review. Only what you edited is changed; if
   someone else changed the same comment meanwhile, theirs stays and you are told.
 - Close with `<leader>q`
@@ -464,6 +479,7 @@ Flat format optimized for AI assistants (reduces token usage):
 ```
 src/main.lua:L42: This function needs error handling for nil input.
 src/main.lua:L100-105: Consider using table.filter for better readability.
+src/main.lua: This comment is about the whole file.
 ```
 
 With visual selection, column information is included: `file.lua:L42:10-45:20: comment`
@@ -523,6 +539,9 @@ require('commentary').setup({
    write replies may leave it out: Commentary adds the ID when it next changes the
    thread. Files are never rewritten just to add IDs.
 5. External tools can monitor the directory for new files
+
+A comment on a whole file has `scope: file` in its frontmatter in place of
+`line_start` and `line_end`. A file with neither is read that way too.
 
 #### Changes by Other Programs
 

@@ -30,6 +30,10 @@ function M.setup(opts)
     nargs = "?",
   })
 
+  vim.api.nvim_create_user_command("CommentaryFileComment", function()
+    M.add_file_comment()
+  end, { desc = "Add a comment on the current file as a whole" })
+
   vim.api.nvim_create_user_command("CommentaryPreview", function()
     M.preview()
   end, { desc = "Preview the code review" })
@@ -109,6 +113,7 @@ function M.setup(opts)
           local desc = {
             clear = "Clear review comments",
             add_comment = "Add review comment",
+            add_file_comment = "Add review comment on the file",
             preview = "Preview review",
             save = "Save review to file",
             copy = "Copy review to clipboard",
@@ -130,6 +135,7 @@ function M.setup(opts)
             add_comment = function()
               M.add_comment(vim.v.count > 0 and vim.v.count or nil)
             end,
+            add_file_comment = M.add_file_comment,
             preview = M.preview,
             save = M.save,
             copy = M.copy,
@@ -225,6 +231,7 @@ local function attached_comment_lines()
   local lines = {}
   for _, review_comment in ipairs(state.get_comments()) do
     if anchor.is_attached(review_comment)
+      and review_comment.line_start
       and anchor.absolute_file(review_comment.file, review_comment.root) == file then
       local line = review_comment.line_start
       if not seen[line] then
@@ -235,6 +242,14 @@ local function attached_comment_lines()
   end
   table.sort(lines)
   return lines
+end
+
+--- The comments on the line at the cursor or, when there are none, on its file.
+local function comments_at_cursor()
+  local file = buffer_file(vim.api.nvim_get_current_buf())
+  local row = vim.api.nvim_win_get_cursor(0)[1]
+  local comments = state.get_comments_at_location(file, row, utils.last_line_at(0, row))
+  return #comments > 0 and comments or state.get_file_comments(file)
 end
 
 local function jump_comment(direction)
@@ -322,6 +337,11 @@ function M.add_comment(context_lines)
   comment.add(context_lines)
 end
 
+--- Add a comment on the current file as a whole
+function M.add_file_comment()
+  comment.add_to_file()
+end
+
 --- Show preview of the review of the current project
 function M.preview()
   local root = current_project()
@@ -392,12 +412,7 @@ function M.show_comment_at_cursor(split)
     if not vim.api.nvim_win_is_valid(source_win) then return end
     ui.show_comment_list(comments, split and { split = split, win = source_win } or nil)
   end
-  local bufnr = vim.api.nvim_get_current_buf()
-  local file = buffer_file(bufnr)
-  local row = vim.api.nvim_win_get_cursor(0)[1]
-
-  -- Find comments for current line
-  local line_comments = state.get_comments_at_location(file, row, utils.last_line_at(0, row))
+  local line_comments = comments_at_cursor()
 
   if #line_comments == 0 then
     return
@@ -496,7 +511,7 @@ function M.reattach_thread(first, last, suggest)
   local threads = require("commentary.thread").build_thread_tree(state.get_comments())
   local choices = require("commentary.list")._sort_thread_list(threads, "file")
   vim.ui.select(choices, {
-    prompt = string.format("Attach thread to %s:%d-%d", utils.display_file(context), first, last),
+    prompt = "Attach thread to " .. utils.location(context),
     format_item = require("commentary.list")._format_telescope_thread_entry,
   }, function(choice)
     if not choice then return end
@@ -553,12 +568,7 @@ end
 
 --- Reply to comment at cursor position
 function M.reply_to_comment_at_cursor()
-  local bufnr = vim.api.nvim_get_current_buf()
-  local file = buffer_file(bufnr)
-  local row = vim.api.nvim_win_get_cursor(0)[1]
-
-  -- Find comments for current line
-  local line_comments = state.get_comments_at_location(file, row, utils.last_line_at(0, row))
+  local line_comments = comments_at_cursor()
 
   if #line_comments == 0 then
     vim.notify("No comment at cursor position", vim.log.levels.WARN)
@@ -635,7 +645,8 @@ local function comment_picker_label(item)
   if #first_line > 50 then
     first_line = first_line:sub(1, 47) .. "..."
   end
-  return string.format("Line %d-%d [%s]: %s", item.line_start, item.line_end, item.author or "unknown", first_line)
+  local place = utils.is_file_comment(item) and "File" or string.format("Line %d-%d", item.line_start, item.line_end)
+  return string.format("%s [%s]: %s", place, item.author or "unknown", first_line)
 end
 
 local function select_comment(comments, prompt, callback)
@@ -687,10 +698,7 @@ end
 
 --- Edit comment at cursor position
 function M.edit_comment_at_cursor()
-  local bufnr = vim.api.nvim_get_current_buf()
-  local file = buffer_file(bufnr)
-  local row = vim.api.nvim_win_get_cursor(0)[1]
-  local line_comments = state.get_comments_at_location(file, row, utils.last_line_at(0, row))
+  local line_comments = comments_at_cursor()
 
   if #line_comments == 0 then
     vim.notify("No comment at cursor position", vim.log.levels.WARN)
@@ -745,12 +753,7 @@ end
 
 --- Delete comment at cursor position
 function M.delete_comment_at_cursor()
-  local bufnr = vim.api.nvim_get_current_buf()
-  local file = buffer_file(bufnr)
-  local row = vim.api.nvim_win_get_cursor(0)[1]
-
-  -- Find comments for current line
-  local line_comments = state.get_comments_at_location(file, row, utils.last_line_at(0, row))
+  local line_comments = comments_at_cursor()
 
   if #line_comments == 0 then
     vim.notify("No comment at cursor position", vim.log.levels.WARN)

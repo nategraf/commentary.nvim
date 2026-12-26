@@ -28,6 +28,10 @@ function M.apply(id, expected, candidate, root)
 end
 
 function M.search(id, expected)
+  if utils.is_file_comment(expected) then
+    vim.notify("This thread is about a whole file; open the right file and use :CommentaryReattach", vim.log.levels.WARN)
+    return
+  end
   local available, pickers = pcall(require, "telescope.pickers")
   if not available then
     vim.notify("Candidate previews require Telescope; use :CommentaryReattach at the destination instead", vim.log.levels.WARN)
