@@ -517,7 +517,12 @@ require('commentary').setup({
    - Absolute paths: Used as-is, for the comments of every project
    - Default: `{project_root}/.commentary/`
 3. Comments persist across Neovim sessions
-4. External tools can monitor the directory for new files
+4. Replies are added to the file of their thread. Each carries an ID in a hidden
+   line below its heading, `<!-- commentary: {"id":"3f9ac210"} -->`, so that it
+   stays the same reply when others are added, moved, or deleted. Programs that
+   write replies may leave it out: Commentary adds the ID when it next changes the
+   thread. Files are never rewritten just to add IDs.
+5. External tools can monitor the directory for new files
 
 #### Changes by Other Programs
 

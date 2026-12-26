@@ -29,10 +29,13 @@ local function claim_new_filename(dir)
   return filename
 end
 
--- Comment texts can contain lines that look like the header of a comment. Those
--- get a backslash.
+-- Below the header of a comment: <!-- commentary: {"id":"3f9ac210"} -->
+local metadata_pattern = "^<!%-%- commentary: ({.*}) %-%->%s*$"
+
+-- Comment texts can contain lines that look like the header of a comment or like
+-- its metadata. Those get a backslash.
 local function is_structure(line)
-  return line:match("^\\*### ") ~= nil
+  return line:match("^\\*### ") ~= nil or line:match("^\\*<!%-%- commentary: ") ~= nil
 end
 
 local function escape(line)
@@ -66,6 +69,39 @@ local function parse_time(text)
       min = tonumber(min),
       sec = tonumber(sec),
     })
+end
+
+-- The part of a reply's ID that is stored with it. The rest is the ID of the
+-- thread, which is the name of the file.
+local function reply_key(id)
+  return id:match("_comment_([%w-]+)$")
+end
+
+local function new_reply_id(root_id)
+  local bytes = { assert(vim.uv.random(4)):byte(1, -1) }
+  return root_id .. "_comment_" .. string.format(("%02x"):rep(#bytes), unpack(bytes))
+end
+
+--- Give the replies of a thread their IDs. Replies without one, from an older
+--- version or another program, are known by their position until the thread is
+--- next written, which stores that ID. So is the second of two with the same ID.
+local function identify(comments, base_id)
+  local taken = {}
+  for index = 2, #comments do
+    local key = (comments[index].metadata or {}).id
+    if type(key) == "string" and key:match("^[%w-]+$") and not taken[key] then
+      taken[key] = comments[index]
+      comments[index].id = base_id .. "_comment_" .. key
+    end
+  end
+  for index = 2, #comments do
+    if not comments[index].id then
+      local key = tostring(index - 1)
+      while taken[key] do key = key .. "x" end
+      taken[key] = comments[index]
+      comments[index].id = base_id .. "_comment_" .. key
+    end
+  end
 end
 
 --- Parse the comments of a thread.
@@ -138,7 +174,7 @@ local function parse_comment_from_file(content, filename)
       end
       finish()
       current = {
-        id = #comments == 0 and base_id or base_id .. "_comment_" .. #comments,
+        id = #comments == 0 and base_id or nil,
         -- Each file is one linear thread, so every later comment is a reply.
         parent_id = #comments > 0 and base_id or nil,
         scope = frontmatter.scope,
@@ -154,11 +190,20 @@ local function parse_comment_from_file(content, filename)
       }
       expects_header = false
     elseif current then
-      table.insert(text, line)
+      -- An older version moves the metadata into the text when it writes the file.
+      local metadata = not current.metadata and vim.iter(text):all(function(other) return other == "" end)
+        and line:match(metadata_pattern)
+      local ok, decoded = pcall(vim.json.decode, metadata or "")
+      if metadata and ok and type(decoded) == "table" then
+        current.metadata = decoded
+      else
+        table.insert(text, line)
+      end
       expects_header = line == "---" or (expects_header and line == "")
     end
   end
   finish()
+  identify(comments, base_id)
   return comments
 end
 
@@ -220,6 +265,10 @@ function M.format_thread_as_markdown(thread)
       vim.list_extend(lines, { "", "---", "" })
     end
     add("### " .. (comment.author or vim.fn.expand("$USER")) .. " - " .. os.date(date_format, comment.timestamp))
+    local metadata = vim.tbl_extend("force", comment.metadata or {}, { id = index > 1 and reply_key(comment.id or "") or nil })
+    if next(metadata) then
+      add("<!-- commentary: " .. vim.json.encode(metadata) .. " -->")
+    end
     add("")
     vim.list_extend(lines, vim.tbl_map(escape, vim.split(comment.comment, "\n", { plain = true })))
   end
@@ -291,7 +340,7 @@ function M.open(dir)
     if vim.uv.fs_stat(path_of(id)) then
       return id
     end
-    return id:match("^(.+)_comment_%d+$") or id
+    return id:match("^(.+)_comment_[%w-]+$") or id
   end
 
   --- Read one thread as it is now.
@@ -392,11 +441,9 @@ function M.open(dir)
 
     -- A reply goes into the file of its thread
     if comment_data.parent_id then
+      comment_data.id = new_reply_id(root_of(comment_data.parent_id))
       local thread, reason = store.change(comment_data.parent_id, edits.append(comment_data))
-      if not thread then
-        return nil, reason
-      end
-      return root_of(comment_data.parent_id) .. "_comment_" .. (#thread - 1)
+      return thread and comment_data.id, reason
     end
 
     -- For new comments (not replies), create a new file

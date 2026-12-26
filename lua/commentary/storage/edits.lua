@@ -17,8 +17,8 @@ local function same_text(a, b)
   return vim.trim(a.comment or "") == vim.trim(b.comment or "")
 end
 
---- Find a comment that the user saw. The IDs of replies are positions in the
---- file, so after an edit elsewhere an ID can belong to another comment.
+--- Find a comment that the user saw. In review files from older versions the IDs
+--- of replies are positions, so an ID can belong to another comment by now.
 ---@param thread table[]
 ---@param id string
 ---@param seen table? The comment as the user saw it; without it, trust the ID
