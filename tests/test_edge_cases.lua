@@ -1,5 +1,4 @@
 -- Edge case tests
-local T = MiniTest.new_set()
 local helpers = require("tests.helpers")
 
 -- Initialize plugin at file load time
@@ -10,7 +9,7 @@ require("commentary").setup({
 })
 
 -- Setup and teardown
-T.hooks = {
+local T = MiniTest.new_set({ hooks = {
   pre_case = function()
     -- Reset and reinitialize for clean state
     local state = require("commentary.state")
@@ -26,7 +25,7 @@ T.hooks = {
     -- Clear any existing comments
     state.clear()
   end,
-}
+} })
 
 -- Large data tests
 T["large data"] = MiniTest.new_set()
@@ -256,7 +255,22 @@ T["boundary conditions"]["handles comment spanning entire file"] = function()
 end
 
 -- Multiple comments tests
-T["multiple comments"] = MiniTest.new_set()
+-- Comments are only found at a location when their file exists.
+local commented_buf
+T["multiple comments"] = MiniTest.new_set({ hooks = {
+  pre_case = function()
+    commented_buf = vim.api.nvim_create_buf(true, false)
+    vim.api.nvim_buf_set_name(commented_buf, vim.fn.getcwd() .. "/test.lua")
+    local lines = {}
+    for i = 1, 20 do
+      lines[i] = "local line_" .. i .. " = " .. i
+    end
+    vim.api.nvim_buf_set_lines(commented_buf, 0, -1, false, lines)
+  end,
+  post_case = function()
+    vim.api.nvim_buf_delete(commented_buf, { force = true })
+  end,
+} })
 
 T["multiple comments"]["handles multiple comments on same line"] = function()
   local state = require("commentary.state")
