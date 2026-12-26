@@ -287,7 +287,8 @@ function M.select_comment(comments, callback)
 end
 
 --- Show comment input window
----@param callback function(string?) Called with the comment text or nil if cancelled
+---@param callback function(string?) Called with the comment text or nil if cancelled. Returns false and a
+--- message if the text was not saved; the window then stays open.
 ---@param context table? Optional context with line_start and line_end
 ---@param title string? Optional window title (defaults to config)
 ---@param initial_text string? Optional text used to populate the input buffer
@@ -389,9 +390,9 @@ function M.show_comment_input(callback, context, title, initial_text)
       return true
     end
 
-    local ok, result = pcall(callback, text)
+    local ok, result, problem = pcall(callback, text)
     if not ok or result == false then
-      local message = ok and "Failed to save review comment" or tostring(result)
+      local message = ok and (problem or "Failed to save review comment") or tostring(result)
       vim.notify(message, vim.log.levels.ERROR)
       return false
     end
@@ -586,11 +587,44 @@ function M.show_comment_input(callback, context, title, initial_text)
   end
 end
 
+local ns_preview = vim.api.nvim_create_namespace("CommentaryPreview")
+-- The comments that each part of a preview is from, by buffer and extmark.
+local preview_sources = {} ---@type table<integer, table<integer, { comment: table, text: string? }>>
+
+--- The comments in a preview, by the row of their header.
+local function preview_sections(buf)
+  local sections = {}
+  for _, section in ipairs(require("commentary.formatter").parse(
+    table.concat(vim.api.nvim_buf_get_lines(buf, 0, -1, false), "\n"))) do
+    sections[section.row] = section
+    section.row = nil
+  end
+  return sections
+end
+
+local function remember_sources(buf, headers)
+  local sources = {}
+  local sections = preview_sections(buf)
+  for _, header in ipairs(headers) do
+    local id = vim.api.nvim_buf_set_extmark(buf, ns_preview, header.row, 0, {
+      end_row = header.row + 1, invalidate = true, undo_restore = true, strict = false,
+    })
+    -- Changes are found by comparing the text with how it was read here.
+    local section = sections[header.row]
+    sources[id] = { comment = header.comment, text = section and section.comment }
+  end
+  preview_sources[buf] = sources
+  vim.api.nvim_create_autocmd("BufWipeout", {
+    buffer = buf, once = true, callback = function() preview_sources[buf] = nil end,
+  })
+end
+
 --- Show preview window
 ---@param content string The formatted content
 ---@param format string Deprecated, always uses markdown
 ---@param root string? Project that the content is from, and that saving it changes
-function M.show_preview(content, format, root)
+---@param headers { row: integer, comment: table }[]? The rows where comments start
+function M.show_preview(content, format, root, headers)
   local conf = config.get("ui.preview")
   local buf
 
@@ -641,6 +675,7 @@ function M.show_preview(content, format, root)
     data = { buf = buf },
   })
   vim.b[buf].commentary_root = root
+  remember_sources(buf, headers or {})
   -- Mark as not modified after setting content
   vim.api.nvim_buf_set_option(buf, "modified", false)
 
@@ -654,32 +689,94 @@ function M.show_preview(content, format, root)
   vim.api.nvim_create_autocmd("BufWriteCmd", {
     buffer = buf,
     callback = function()
-      M.handle_preview_save(buf)
-      vim.api.nvim_buf_set_option(buf, "modified", false)
+      if M.handle_preview_save(buf) then
+        vim.api.nvim_buf_set_option(buf, "modified", false)
+      end
     end,
   })
 end
 
---- Handle saving preview buffer
+--- Handle saving preview buffer. Only what was edited is changed, so comments
+--- that others changed or added since the preview opened are kept.
 ---@param bufnr number
+---@return boolean saved
 function M.handle_preview_save(bufnr)
-  local lines = vim.api.nvim_buf_get_lines(bufnr, 0, -1, false)
-  local content = table.concat(lines, "\n")
-
-  -- Parse content back to comments
-  local formatter = require("commentary.formatter")
-  local success, comments = pcall(formatter.parse, content)
-
+  if config.get("output.format") == "minimal" then
+    vim.notify("A preview in the minimal format cannot be edited", vim.log.levels.ERROR)
+    return false
+  end
+  local success, sections = pcall(preview_sections, bufnr)
   if not success then
-    vim.notify("Failed to parse preview content: " .. tostring(comments), vim.log.levels.ERROR)
-    return
+    vim.notify("Failed to parse preview content: " .. tostring(sections), vim.log.levels.ERROR)
+    return false
   end
 
-  -- Update state
-  local state = require("commentary.state")
-  state.replace_comments(comments, vim.b[bufnr].commentary_root)
+  local revisions, sources = {}, preview_sources[bufnr] or {}
+  for id, source in pairs(sources) do
+    local mark = vim.api.nvim_buf_get_extmark_by_id(bufnr, ns_preview, id, { details = true })
+    local section = mark[1] and not mark[3].invalid and sections[mark[1]]
+    if section then
+      sections[mark[1]] = nil
+    end
+    if section and section.comment ~= source.text and section.comment ~= "" then
+      table.insert(revisions, { id = id, seen = source.comment, text = section.comment })
+    elseif not section or section.comment == "" and source.text ~= "" then
+      table.insert(revisions, { id = id, seen = source.comment })
+    end
+  end
+  -- A comment that was cut and pasted elsewhere is still the same one.
+  for row, section in pairs(sections) do
+    for index, revision in ipairs(revisions) do
+      local source = sources[revision.id]
+      if not revision.text and section.comment == source.text and section.line_start == source.comment.line_start then
+        table.remove(revisions, index)
+        sections[row] = nil
+        break
+      end
+    end
+  end
+  local rows = vim.tbl_filter(function(row) return sections[row].comment ~= "" end, vim.tbl_keys(sections))
+  table.sort(rows)
+  local additions = vim.tbl_map(function(row) return sections[row] end, rows)
+  if vim.iter(additions):any(function(section) return not section.file end) then
+    vim.notify("A new comment in the preview needs a file above it: ## path/to/file", vim.log.levels.ERROR)
+    return false
+  end
 
+  local failures = require("commentary.state").revise_comments(revisions, additions, vim.b[bufnr].commentary_root)
+  local failed = {}
+  for _, failure in ipairs(failures) do
+    failed[failure.seen] = failure.reason
+  end
+  local messages = {}
+  for _, revision in ipairs(revisions) do
+    local reason = failed[revision.seen]
+    if reason then
+      table.insert(messages, string.format("%s: %s", utils.location(revision.seen),
+        require("commentary.storage.edits").explain(reason)))
+    elseif revision.text then
+      sources[revision.id].text = revision.text
+      revision.seen.comment = revision.text
+    else
+      sources[revision.id] = nil
+    end
+  end
+  for _, row in ipairs(rows) do
+    -- Saving again must not add it again.
+    local id = vim.api.nvim_buf_set_extmark(bufnr, ns_preview, row, 0, {
+      end_row = row + 1, invalidate = true, undo_restore = true, strict = false,
+    })
+    local added = vim.tbl_extend("force", sections[row], { root = vim.b[bufnr].commentary_root })
+    sources[id] = { comment = added, text = sections[row].comment }
+  end
+  if #messages > 0 then
+    table.sort(messages)
+    vim.notify("Some comments were not changed. Open the preview again to see them as they are now.\n"
+      .. table.concat(messages, "\n"), vim.log.levels.ERROR)
+    return false
+  end
   vim.notify("Reviews updated from preview")
+  return true
 end
 
 --- Show comment list in floating window

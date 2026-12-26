@@ -7,6 +7,7 @@ local ui = require("commentary.ui")
 local formatter = require("commentary.formatter")
 local utils = require("commentary.utils")
 local workspace = require("commentary.workspace")
+local edits = require("commentary.storage.edits")
 
 --- Setup function to initialize the plugin
 ---@param opts table? User configuration
@@ -294,7 +295,8 @@ end
 --- Clear the comments of the current project
 function M.clear()
   local root = current_project()
-  local comment_count = #state.get_comments(root)
+  local comments = state.get_comments(root)
+  local comment_count = #comments
   if comment_count == 0 then
     vim.notify("No comments to clear", vim.log.levels.INFO)
     return
@@ -309,7 +311,7 @@ function M.clear()
     ),
   }, function(choice)
     if choice == "Yes" then
-      state.clear(root)
+      state.clear(root, comments)
     end
   end)
 end
@@ -329,8 +331,8 @@ function M.preview()
     return
   end
 
-  local content = formatter.format(comments)
-  ui.show_preview(content, "markdown", root)
+  local content, headers = formatter.format(comments)
+  ui.show_preview(content, "markdown", root, headers)
 end
 
 --- Save the review of the current project to a file
@@ -529,11 +531,16 @@ function M.reply_to_comment(comment_data)
   ui.show_comment_input(function(reply_text)
     if reply_text and reply_text ~= "" then
       if reply_id then
-        return state.update_comment(reply_id, { comment = reply_text }, comment_data.root)
+        local ok, reason = state.update_comment(reply_id, { comment = reply_text }, comment_data.root)
+        return ok, "The reply was not saved: " .. edits.explain(reason)
       end
-      reply_id = state.add_reply(comment_data.id, reply_text, comment_data.root)
+      local id, reason = state.add_reply(comment_data.id, reply_text, comment_data.root)
+      if not id then
+        return false, "The reply was not added to the thread: " .. edits.explain(reason) .. ". Your text is still here."
+      end
+      reply_id = id
       vim.notify("Reply added", vim.log.levels.INFO)
-      return reply_id ~= nil
+      return true
     end
     return false
   end, {
@@ -639,6 +646,8 @@ local function select_comment(comments, prompt, callback)
 end
 
 local function show_comment_editor(comment_data)
+  -- The comment as the user knows it. After a conflict that is the other version.
+  local seen = vim.deepcopy(comment_data)
   ui.show_comment_input(function(updated_text)
     if updated_text == nil then
       return false
@@ -647,18 +656,21 @@ local function show_comment_editor(comment_data)
       vim.notify("Comment cannot be empty; use delete to remove it", vim.log.levels.WARN)
       return false
     end
-    if updated_text == comment_data.comment then
+    if updated_text == seen.comment then
       return true
     end
 
-    if state.update_comment(comment_data.id, { comment = updated_text }, comment_data.root) then
+    local ok, reason, current = state.update_comment(seen.id, { comment = updated_text }, comment_data.root, seen)
+    if ok then
       vim.notify("Comment updated")
-      comment_data.comment = updated_text
+      seen.comment, comment_data.comment = updated_text, updated_text
       return true
-    else
-      vim.notify("Failed to update comment", vim.log.levels.ERROR)
-      return false
+    elseif current then
+      seen = vim.tbl_extend("force", current, { root = comment_data.root })
+      return false, "This comment changed while you edited it. It is now:\n\n" .. current.comment
+        .. "\n\nYour text is still here. Save again to replace the comment with it."
     end
+    return false, "The comment was not saved: " .. edits.explain(reason) .. ". Your text is still here."
   end, {
     file = comment_data.file,
     line_start = comment_data.line_start,
@@ -696,11 +708,14 @@ function M.edit_comment_at_cursor()
   end
 end
 
-local function delete_comment(comment_data)
-  if state.delete_comment(comment_data.id, comment_data.root) then
+---@param comment_data table
+---@param seen table[] The comment and its later replies
+local function delete_comment(comment_data, seen)
+  local ok, reason = state.delete_comment(comment_data.id, comment_data.root, seen)
+  if ok then
     vim.notify("Comment deleted")
   else
-    vim.notify("Failed to delete comment", vim.log.levels.ERROR)
+    vim.notify("The comment was not deleted: " .. edits.explain(reason), vim.log.levels.ERROR)
   end
 end
 
@@ -723,7 +738,7 @@ function M.delete_comment(comment_data)
     prompt = string.format("Delete comment%s: %s?", suffix, first_line),
   }, function(choice)
     if choice == "Yes" then
-      delete_comment(comment_data)
+      delete_comment(comment_data, removed)
     end
   end)
 end
@@ -746,7 +761,7 @@ function M.delete_comment_at_cursor()
   if #line_comments > 1 then
     select_comment(line_comments, "Select comment to delete:", function(choice)
       if choice then
-        delete_comment(choice)
+        M.delete_comment(choice)
       end
     end)
   else

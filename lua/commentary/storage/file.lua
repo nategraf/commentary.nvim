@@ -2,6 +2,8 @@ local M = {}
 
 local utils = require("commentary.utils")
 local atomic = require("commentary.storage.atomic")
+local edits = require("commentary.storage.edits")
+local lock = require("commentary.storage.lock")
 
 local stores = {} ---@type table<string, table> directory -> storage
 
@@ -27,7 +29,46 @@ local function claim_new_filename(dir)
   return filename
 end
 
---- Parse comment from file content
+-- Comment texts can contain lines that look like the header of a comment. Those
+-- get a backslash.
+local function is_structure(line)
+  return line:match("^\\*### ") ~= nil
+end
+
+local function escape(line)
+  return is_structure(line) and "\\" .. line or line
+end
+
+local function unescape(line)
+  return line:sub(1, 1) == "\\" and is_structure(line) and line:sub(2) or line
+end
+
+-- Frontmatter with a meaning here. Other fields are kept as they are.
+local known_fields = {
+  scope = true,
+  file = true,
+  line_start = true,
+  line_end = true,
+  anchor = true,
+  time = true,
+  author = true,
+  thread_id = true,
+}
+
+local function parse_time(text)
+  local year, month, day, hour, min, sec = (text or ""):match("(%d+)%-(%d+)%-(%d+) (%d+):(%d+):(%d+)")
+  return year
+    and os.time({
+      year = tonumber(year),
+      month = tonumber(month),
+      day = tonumber(day),
+      hour = tonumber(hour),
+      min = tonumber(min),
+      sec = tonumber(sec),
+    })
+end
+
+--- Parse the comments of a thread.
 ---@param content string
 ---@param filename string
 ---@return table[] comments
@@ -38,263 +79,158 @@ local function parse_comment_from_file(content, filename)
   end
 
   local lines = vim.split(content, "\n", { plain = true })
-  local state = "start"
-  local frontmatter = {}
-  local context_lines = {}
-  local anchor = nil
-  local in_context_code = false
-  local comments = {}
-
-  -- Variables for parsing multiple comments
-  local current_comment = nil
-  local current_comment_lines = {}
-  local in_comments_section = false
-
-  for _, line in ipairs(lines) do
-    if state == "start" and line == "---" then
-      state = "frontmatter"
-    elseif state == "frontmatter" and line == "---" then
-      if frontmatter.anchor then
-        local ok, decoded = pcall(vim.json.decode, frontmatter.anchor)
-        if ok and type(decoded) == "table" then
-          anchor = decoded
-        else
-          -- Preserve malformed metadata as such. Treating it as a legacy
-          -- anchor would silently attach the comment to its stale line.
-          anchor = frontmatter.anchor
-        end
-      end
-      state = "content"
-    elseif state == "frontmatter" then
-      -- Parse YAML line
-      local key, value = line:match("^([^:]+):%s*(.+)$")
-      if key and value then
+  local frontmatter, extra, index = {}, {}, 1
+  if lines[1] == "---" then
+    index = 2
+    while lines[index] and lines[index] ~= "---" do
+      local key, value = lines[index]:match("^([^:]+):%s*(.+)$")
+      if key then
         frontmatter[key] = value
-      end
-    elseif state == "content" then
-      if line == "## Context" then
-        state = "context"
-      elseif line == "## Comments" then
-        -- Multi-comment format
-        state = "comments"
-        in_comments_section = true
-      end
-    elseif state == "context" then
-      if line == "## Comments" or line == "## Comment Thread" then
-        state = "comments"
-        in_comments_section = true
-      elseif line:match("^```") then
-        in_context_code = not in_context_code
-      elseif in_context_code then
-        table.insert(context_lines, line)
-      end
-    elseif state == "comment" then
-      -- Old format: single comment
-      table.insert(current_comment_lines, line)
-    elseif state == "comments" then
-      -- New format: multiple comments
-      if line:match("^### ") then
-        -- Save previous comment if exists
-        if current_comment and #current_comment_lines > 0 then
-          current_comment.comment = vim.trim(table.concat(current_comment_lines, "\n"))
-          table.insert(comments, current_comment)
-          current_comment_lines = {}
+        if not known_fields[key] then
+          table.insert(extra, lines[index])
         end
-
-        -- Parse comment header: "### Author - Timestamp"
-        local header = line:sub(5) -- Remove "### "
-        local author, timestamp_str = header:match("^(.+) %- (.+)$")
-        local parsed_author = author or vim.fn.expand("$USER")
-
-        -- Parse timestamp from string (format: "2025-07-08 10:43:54")
-        local parsed_timestamp
-        if timestamp_str then
-          local year, month, day, hour, min, sec = timestamp_str:match("(%d+)%-(%d+)%-(%d+) (%d+):(%d+):(%d+)")
-          if year then
-            parsed_timestamp = os.time({
-              year = tonumber(year),
-              month = tonumber(month),
-              day = tonumber(day),
-              hour = tonumber(hour),
-              min = tonumber(min),
-              sec = tonumber(sec),
-            })
-          else
-            parsed_timestamp = os.time()
-          end
-        else
-          parsed_timestamp = os.time()
-        end
-
-        -- Start new comment
-        current_comment = {
-          id = base_id .. "_comment_" .. #comments,
-          file = frontmatter.file or "",
-          line_start = tonumber(frontmatter.line_start) or 0,
-          line_end = tonumber(frontmatter.line_end) or 0,
-          author = parsed_author,
-          timestamp = parsed_timestamp,
-          context_lines = context_lines,
-          anchor = anchor and vim.deepcopy(anchor) or nil,
-          thread_id = frontmatter.thread_id,
-        }
-      elseif line == "---" and in_comments_section then -- luacheck: ignore 542
-        -- Comment separator, ignore
-      elseif line == "" and not current_comment then -- luacheck: ignore 542
-        -- Empty line before first comment, ignore
-      else
-        -- Comment content
-        table.insert(current_comment_lines, line)
       end
+      index = index + 1
+    end
+    index = index + 1
+  end
+
+  local anchor
+  if frontmatter.anchor then
+    local ok, decoded = pcall(vim.json.decode, frontmatter.anchor)
+    -- Preserve malformed metadata as such. Treating it as a legacy anchor would
+    -- silently attach the comment to its stale line.
+    anchor = ok and type(decoded) == "table" and decoded or frontmatter.anchor
+  end
+
+  -- The commented lines, in a fence longer than any inside them.
+  local context_lines, fence = {}, nil
+  while lines[index] and (fence or not (lines[index] == "## Comments" or lines[index] == "## Comment Thread")) do
+    local line = lines[index]
+    if fence and line == fence then
+      fence = nil
+    elseif fence then
+      table.insert(context_lines, line)
+    else
+      fence = line:match("^(```+)")
+    end
+    index = index + 1
+  end
+
+  local comments, current, text = {}, nil, {}
+  local function finish()
+    if current and #text > 0 then
+      -- The last separator belongs to the file, not to the text.
+      current.comment = vim.trim(table.concat(vim.tbl_map(unescape, text), "\n"))
+      table.insert(comments, current)
+    end
+    text = {}
+  end
+  -- A header is the first line after the section title or a separator, or any
+  -- line with a time, for files written by hand.
+  local expects_header = true
+  for position = index + 1, #lines do
+    local line = lines[position]
+    local author, time = line:match("^### (.+) %- (.+)$")
+    if line:match("^### ") and (expects_header or parse_time(time)) then
+      if text[#text] == "" and text[#text - 1] == "---" then
+        text = vim.list_slice(text, 1, #text - 2)
+      end
+      finish()
+      current = {
+        id = #comments == 0 and base_id or base_id .. "_comment_" .. #comments,
+        -- Each file is one linear thread, so every later comment is a reply.
+        parent_id = #comments > 0 and base_id or nil,
+        scope = frontmatter.scope,
+        file = frontmatter.file or "",
+        line_start = tonumber(frontmatter.line_start) or 0,
+        line_end = tonumber(frontmatter.line_end) or 0,
+        author = author or vim.fn.expand("$USER"),
+        timestamp = parse_time(time) or os.time(),
+        context_lines = context_lines,
+        anchor = anchor and vim.deepcopy(anchor) or nil,
+        thread_id = frontmatter.thread_id,
+        frontmatter = #comments == 0 and #extra > 0 and extra or nil,
+      }
+      expects_header = false
+    elseif current then
+      table.insert(text, line)
+      expects_header = line == "---" or (expects_header and line == "")
     end
   end
-
-  -- Handle last comment
-  if current_comment and #current_comment_lines > 0 then
-    -- Save last comment in multi-comment format
-    current_comment.comment = vim.trim(table.concat(current_comment_lines, "\n"))
-    table.insert(comments, current_comment)
-  end
-
-  -- Reconstruct the flat thread relationship represented by this one file.
-  -- Parent IDs are intentionally omitted from the Markdown format, so every
-  -- comment after the first is a reply to the root comment.
-  if #comments > 0 and comments[1] then
-    comments[1].id = base_id
-    for index = 2, #comments do
-      comments[index].parent_id = base_id
-    end
-  end
-
+  finish()
   return comments
 end
 
---- Format a comment as markdown (simplified version to avoid circular dependency)
----@param comment_data table
+--- Format a thread as Markdown.
+---@param thread table[] Comments in order, starting with the root comment
 ---@return string
-function M.format_comment_as_markdown(comment_data)
-  local lines = {}
-  local config = require("commentary.config")
-  local date_format = config.get("output.date_format")
-
-  -- YAML frontmatter
-  table.insert(lines, "---")
-  table.insert(lines, "file: " .. comment_data.file)
-  table.insert(lines, "line_start: " .. comment_data.line_start)
-  table.insert(lines, "line_end: " .. comment_data.line_end)
-  if comment_data.anchor then
-    table.insert(lines, "anchor: " .. vim.json.encode(comment_data.anchor))
+function M.format_thread_as_markdown(thread)
+  if #thread == 0 then
+    return ""
   end
-  table.insert(lines, "time: " .. os.date(date_format, comment_data.timestamp))
+  local root = thread[1]
+  -- Not output.date_format: the times are read back from here.
+  local date_format = "%Y-%m-%d %H:%M:%S"
+  local lines = { "---" }
+  local function add(line) table.insert(lines, line) end
 
-  if comment_data.author then
-    table.insert(lines, "author: " .. comment_data.author)
+  if root.scope == "file" then
+    add("scope: file")
   end
-
-  if comment_data.thread_id then
-    table.insert(lines, "thread_id: " .. comment_data.thread_id)
+  add("file: " .. root.file)
+  if root.scope ~= "file" then
+    add("line_start: " .. root.line_start)
+    add("line_end: " .. root.line_end)
   end
+  if root.anchor then
+    add("anchor: " .. vim.json.encode(root.anchor))
+  end
+  add("time: " .. os.date(date_format, root.timestamp))
+  if root.author then
+    add("author: " .. root.author)
+  end
+  if root.thread_id then
+    add("thread_id: " .. root.thread_id)
+  end
+  vim.list_extend(lines, root.frontmatter or {})
+  add("---")
+  add("")
 
-  table.insert(lines, "---")
-  table.insert(lines, "")
-
-  -- Code context if available
-  if comment_data.context_lines and #comment_data.context_lines > 0 then
-    table.insert(lines, "## Context")
-    table.insert(lines, "")
-    table.insert(lines, "```" .. vim.fn.fnamemodify(comment_data.file, ":e"))
-    for _, line in ipairs(comment_data.context_lines) do
-      table.insert(lines, line)
+  if root.context_lines and #root.context_lines > 0 then
+    local fence = "```"
+    for _, line in ipairs(root.context_lines) do
+      local inner = line:match("^```+")
+      if inner and #inner >= #fence then
+        fence = inner .. "`"
+      end
     end
-    table.insert(lines, "```")
-    table.insert(lines, "")
+    add("## Context")
+    add("")
+    add(fence .. vim.fn.fnamemodify(root.file, ":e"))
+    vim.list_extend(lines, root.context_lines)
+    add(fence)
+    add("")
   end
 
-  -- Comments section (even for single comment, use consistent format)
-  table.insert(lines, "## Comments")
-  table.insert(lines, "")
-  table.insert(
-    lines,
-    "### " .. (comment_data.author or vim.fn.expand("$USER")) .. " - " .. os.date(date_format, comment_data.timestamp)
-  )
-  table.insert(lines, "")
-  table.insert(lines, comment_data.comment)
-
+  add("## Comments")
+  add("")
+  for index, comment in ipairs(thread) do
+    if index > 1 then
+      vim.list_extend(lines, { "", "---", "" })
+    end
+    add("### " .. (comment.author or vim.fn.expand("$USER")) .. " - " .. os.date(date_format, comment.timestamp))
+    add("")
+    vim.list_extend(lines, vim.tbl_map(escape, vim.split(comment.comment, "\n", { plain = true })))
+  end
   return table.concat(lines, "\n")
 end
 
---- Format a thread (multiple comments) as markdown
----@param thread_comments table[] Comments in the thread, sorted by timestamp
+--- Format one comment as a thread of its own.
+---@param comment table
 ---@return string
-function M.format_thread_as_markdown(thread_comments)
-  if #thread_comments == 0 then
-    return ""
-  end
-
-  local lines = {}
-  local config = require("commentary.config")
-  local date_format = config.get("output.date_format")
-
-  -- Find the root comment (should be the first one)
-  local root_comment = thread_comments[1]
-
-  -- YAML frontmatter from root comment
-  table.insert(lines, "---")
-  table.insert(lines, "file: " .. root_comment.file)
-  table.insert(lines, "line_start: " .. root_comment.line_start)
-  table.insert(lines, "line_end: " .. root_comment.line_end)
-  if root_comment.anchor then
-    table.insert(lines, "anchor: " .. vim.json.encode(root_comment.anchor))
-  end
-  table.insert(lines, "time: " .. os.date(date_format, root_comment.timestamp))
-
-  if root_comment.author then
-    table.insert(lines, "author: " .. root_comment.author)
-  end
-
-  if root_comment.thread_id then
-    table.insert(lines, "thread_id: " .. root_comment.thread_id)
-  end
-
-  table.insert(lines, "---")
-  table.insert(lines, "")
-
-  -- Code context (from root comment)
-  if root_comment.context_lines and #root_comment.context_lines > 0 then
-    table.insert(lines, "## Context")
-    table.insert(lines, "")
-    table.insert(lines, "```" .. vim.fn.fnamemodify(root_comment.file, ":e"))
-    for _, line in ipairs(root_comment.context_lines) do
-      table.insert(lines, line)
-    end
-    table.insert(lines, "```")
-    table.insert(lines, "")
-  end
-
-  -- Comments section
-  table.insert(lines, "## Comments")
-  table.insert(lines, "")
-
-  -- Add each comment in the thread
-  for i, comment in ipairs(thread_comments) do
-    if i > 1 then
-      table.insert(lines, "")
-      table.insert(lines, "---")
-      table.insert(lines, "")
-    end
-
-    -- Comment metadata
-    table.insert(
-      lines,
-      "### " .. (comment.author or vim.fn.expand("$USER")) .. " - " .. os.date(date_format, comment.timestamp)
-    )
-    table.insert(lines, "")
-
-    -- Comment content
-    table.insert(lines, comment.comment)
-  end
-
-  return table.concat(lines, "\n")
+function M.format_comment_as_markdown(comment)
+  return M.format_thread_as_markdown({ comment })
 end
 
 --- The storage in one directory. Repeated calls return the same storage.
@@ -329,23 +265,8 @@ function M.open(dir)
     -- Read all .md files in the directory
     local files = vim.fn.glob(dir .. "/*.md", false, true)
     for _, filepath in ipairs(files) do
-      -- Use io.open to preserve trailing newlines
-      local file, err = io.open(filepath, "r")
-      if not file then error("Cannot read review file " .. filepath .. ": " .. tostring(err)) end
-      if file then
-        local content, read_err = file:read("*a")
-        file:close()
-        if not content then error("Cannot read review file " .. filepath .. ": " .. tostring(read_err)) end
-
-        if content and #content > 0 then
-          local filename = vim.fn.fnamemodify(filepath, ":t")
-          local parsed_comments = parse_comment_from_file(content, filename)
-          -- parse_comment_from_file now returns an array of comments
-          for _, comment_data in ipairs(parsed_comments) do
-            table.insert(comments, comment_data)
-          end
-        end
-      end
+      -- A file may be deleted since it was listed, or be claimed but still empty.
+      vim.list_extend(comments, parse_comment_from_file(atomic.read(filepath) or "", vim.fs.basename(filepath)))
     end
 
     -- Update cache
@@ -361,13 +282,67 @@ function M.open(dir)
     cache_timestamp = 0
   end
 
-  --- Reload before a read-modify-write operation. Updating an existing thread
-  --- file does not change the storage directory mtime, so the normal read cache
-  --- cannot establish that its contents are current.
-  ---@return table[] comments
-  local function load_comments_for_update()
+  local function path_of(root_id)
+    return dir .. "/" .. root_id .. ".md"
+  end
+
+  --- The root of the thread that holds a comment.
+  local function root_of(id)
+    if vim.uv.fs_stat(path_of(id)) then
+      return id
+    end
+    return id:match("^(.+)_comment_%d+$") or id
+  end
+
+  --- Read one thread as it is now.
+  ---@param id string ID of any comment in it
+  ---@return table[] thread Empty when it does not exist
+  function store.thread(id)
+    local root_id = root_of(id)
+    return parse_comment_from_file(atomic.read(path_of(root_id)) or "", root_id .. ".md")
+  end
+
+  --- Change a thread without losing what others write to it meanwhile. The edit
+  --- gets the thread as it is now, and may run again if that changes.
+  ---@param id string ID of any comment in the thread
+  ---@param edit CommentaryEdit
+  ---@return table[]? thread The thread after the change
+  ---@return string? reason As in commentary.storage.edits; or "locked", "failed"
+  ---@return table? current
+  function store.change(id, edit)
+    local root_id = root_of(id)
+    local filepath = path_of(root_id)
+    local acquired, thread, reason, current = lock.with(dir, function()
+      for _ = 1, 5 do
+        local content = atomic.read(filepath)
+        local before = parse_comment_from_file(content or "", root_id .. ".md")
+        if #before == 0 then
+          return nil, "missing"
+        end
+        local after, why, comment = edit(before)
+        if not after then
+          return nil, why, comment
+        end
+        local written, conflict
+        if #after == 0 then
+          conflict = atomic.read(filepath) ~= content
+          written = not conflict and vim.uv.fs_unlink(filepath)
+        else
+          written, conflict = atomic.write(filepath, M.format_thread_as_markdown(after), content)
+        end
+        if written then
+          return after
+        elseif not conflict then
+          return nil, "failed"
+        end
+      end
+      return nil, "changed"
+    end)
     invalidate_cache()
-    return load_comments()
+    if not acquired then
+      return nil, "locked"
+    end
+    return thread, reason, current
   end
 
   --- Ensure storage directory exists (lazy creation)
@@ -409,57 +384,19 @@ function M.open(dir)
 
   --- Add a comment
   ---@param comment_data table
-  ---@return string id
+  ---@return string? id
+  ---@return string? reason Why a reply was not added
   function store.add(comment_data)
     -- Add metadata
     comment_data.timestamp = comment_data.timestamp or os.time()
 
-    -- If this is a reply, update the root comment's file instead
-    if comment_data.parent_id and comment_data.thread_id then
-      -- Find the root comment of this thread
-      local comments = load_comments_for_update()
-      local root_comment = nil
-
-      for _, comment in ipairs(comments) do
-        if comment.thread_id == comment_data.thread_id and not comment.parent_id then
-          root_comment = comment
-          break
-        elseif not comment.parent_id and comment.id .. "_thread" == comment_data.thread_id then
-          -- Fallback: check if comment ID + "_thread" matches thread_id
-          root_comment = comment
-          break
-        end
+    -- A reply goes into the file of its thread
+    if comment_data.parent_id then
+      local thread, reason = store.change(comment_data.parent_id, edits.append(comment_data))
+      if not thread then
+        return nil, reason
       end
-
-      if root_comment then
-        -- Get all comments in this thread
-        local thread_comments = {}
-        for _, comment in ipairs(comments) do
-          if comment.thread_id == comment_data.thread_id then
-            table.insert(thread_comments, comment)
-          end
-        end
-
-        -- Add the new reply
-        table.insert(thread_comments, comment_data)
-
-        -- Sort by timestamp to maintain chronological order
-        table.sort(thread_comments, function(a, b)
-          return (a.timestamp or 0) < (b.timestamp or 0)
-        end)
-
-        local filepath = dir .. "/" .. root_comment.id .. ".md"
-
-        -- Format content
-        local formatted_text = M.format_thread_as_markdown(thread_comments)
-
-        if atomic.write(filepath, formatted_text) then
-          invalidate_cache()
-          return comment_data.id
-        else
-          error("Failed to save reply to file")
-        end
-      end
+      return root_of(comment_data.parent_id) .. "_comment_" .. (#thread - 1)
     end
 
     -- For new comments (not replies), create a new file
@@ -467,7 +404,7 @@ function M.open(dir)
     local claimed = not comment_data.id
     local filename = claimed and claim_new_filename(dir) or (comment_data.id .. ".md")
     comment_data.id = parse_id(filename)
-    if not comment_data.parent_id then comment_data.thread_id = comment_data.id .. "_thread" end
+    comment_data.thread_id = comment_data.id .. "_thread"
 
     local filepath = dir .. "/" .. filename
 
@@ -530,129 +467,37 @@ function M.open(dir)
   --- Update a comment while preserving the rest of its thread
   ---@param id string Comment ID
   ---@param updates table Fields to update
+  ---@param seen table? The comment that the user edited, to detect other changes
   ---@return boolean success
-  function store.update(id, updates)
-    local comments = load_comments_for_update()
-    local target = nil
-
-    for _, comment in ipairs(comments) do
-      if comment.id == id then
-        target = comment
-        break
-      end
-    end
-
-    if not target then
-      return false
-    end
-
-    local root_id = target.id
-    if target.thread_id then
-      root_id = target.thread_id:match("^(.+)_thread$") or target.id
-    end
-
-    local thread_comments = {}
-    for _, comment in ipairs(comments) do
-      local in_thread = target.thread_id and comment.thread_id == target.thread_id
-      if in_thread or (not target.thread_id and comment.id == target.id) then
-        local updated_comment = vim.deepcopy(comment)
-        if comment.id == id then
-          updated_comment = vim.tbl_extend("force", updated_comment, updates)
-          updated_comment.id = comment.id
-          updated_comment.timestamp = comment.timestamp
-        end
-        table.insert(thread_comments, updated_comment)
-      end
-    end
-
-    local filepath = dir .. "/" .. root_id .. ".md"
-    if vim.fn.filereadable(filepath) == 0 then
-      return false
-    end
-
-    local formatted_text
-    if target.thread_id then
-      formatted_text = M.format_thread_as_markdown(thread_comments)
-    else
-      formatted_text = M.format_comment_as_markdown(thread_comments[1])
-    end
-
-    if not atomic.write(filepath, formatted_text) then
-      return false
-    end
-
-    invalidate_cache()
-    return true
+  ---@return string? reason
+  ---@return table? current The comment as it is now, if it changed
+  function store.update(id, updates, seen)
+    local thread, reason, current = store.change(id, edits.update(id, updates, seen))
+    return thread ~= nil, reason, current
   end
 
-  --- Delete a comment by ID
+  --- Delete a comment and the replies after it
   ---@param id string
+  ---@param seen table[]? Comments that the user agreed to delete
   ---@return boolean success
-  function store.delete(id)
-
-    local comments = load_comments_for_update()
-    local target = nil
-    for _, comment in ipairs(comments) do
-      if comment.id == id then
-        target = comment
-        break
-      end
-    end
-
-    -- Replies share their root comment's file. A thread is linear, so deleting
-    -- a reply also deletes every later reply below it in that file.
-    if target and target.parent_id and target.thread_id then
-      local root_id = target.thread_id:match("^(.+)_thread$") or target.parent_id
-      local filepath = dir .. "/" .. root_id .. ".md"
-      if vim.fn.filereadable(filepath) == 0 then
-        return false
-      end
-
-      local removed = require("commentary.thread").get_comment_and_followups(target, comments)
-      local removed_ids = {}
-      for _, comment in ipairs(removed) do
-        removed_ids[comment.id] = true
-      end
-
-      local remaining = {}
-      for _, comment in ipairs(comments) do
-        if comment.thread_id == target.thread_id and not removed_ids[comment.id] then
-          table.insert(remaining, comment)
-        end
-      end
-
-      if #remaining == 0 then
-        return false
-      end
-
-      if not atomic.write(filepath, M.format_thread_as_markdown(remaining)) then
-        return false
-      end
-
-      invalidate_cache()
-      return true
-    end
-
-    local filepath = dir .. "/" .. id .. ".md"
-    if vim.fn.filereadable(filepath) == 1 then
-      if vim.fn.delete(filepath) ~= 0 then
-        return false
-      end
-      invalidate_cache()
-      return true
-    end
-
-    return false
+  ---@return string? reason
+  function store.delete(id, seen)
+    local thread, reason = store.change(id, edits.delete(id, seen))
+    return thread ~= nil, reason
   end
 
   --- Clear all comments
   function store.clear()
-      local files = vim.fn.glob(dir .. "/*.md", false, true)
-
-    for _, filepath in ipairs(files) do
-      vim.fn.delete(filepath)
+    if vim.fn.isdirectory(dir) == 1 then
+      local acquired = lock.with(dir, function()
+        for _, filepath in ipairs(vim.fn.glob(dir .. "/*.md", false, true)) do
+          vim.fn.delete(filepath)
+        end
+      end)
+      if not acquired then
+        error("Another program is using the review files in " .. dir, 0)
+      end
     end
-
     invalidate_cache()
   end
 

@@ -40,7 +40,8 @@ function M.add(context_lines)
     end
 
     if saved_id then
-      return state.update_comment(saved_id, { comment = comment_text }, context.root)
+      local ok, reason = state.update_comment(saved_id, { comment = comment_text }, context.root)
+      return ok, "The comment was not saved: " .. require("commentary.storage.edits").explain(reason)
     end
 
     -- Always create a new comment (new thread)

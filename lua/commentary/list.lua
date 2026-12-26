@@ -17,7 +17,8 @@ local function delete_threads(selected, close_picker)
     if not seen[item.id] then
       seen[item.id] = true
       local root = item.data.root_comment
-      table.insert(targets, { id = root.thread_id or item.id, root = root.root })
+      table.insert(targets, { id = root.thread_id or item.id, root = root.root,
+        seen = vim.list_extend({ root }, item.data.replies or {}) })
       count = count + 1 + #(item.data.replies or {})
       if #summaries < 5 then
         local text = (root.comment:match("^[^\n]*") or ""):sub(1, 80)

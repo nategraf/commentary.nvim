@@ -365,7 +365,9 @@ The preview buffer is fully editable. You can:
 - Modify comment text directly
 - Delete entire comment sections
 - Reorder comments
-- Save with `:w` to update the review
+- Add a comment: `## path/to/file`, then `### Line 12`, then the text
+- Save with `:w` to update the review. Only what you edited is changed; if
+  someone else changed the same comment meanwhile, theirs stays and you are told.
 - Close with `<leader>q`
 
 ### Thread Discussions
@@ -516,6 +518,30 @@ require('commentary').setup({
    - Default: `{project_root}/.commentary/`
 3. Comments persist across Neovim sessions
 4. External tools can monitor the directory for new files
+
+#### Changes by Other Programs
+
+Any program may add, edit, or delete review files. Commentary watches them, and
+does not undo such changes: it reads a thread again right before changing it, and
+only replaces the file if it still has the contents that were read.
+
+- If a comment changed while you were editing it, your version is not saved. The
+  window stays open with your text and a message shows the other version. Save
+  again to replace it with yours, or close the window to keep theirs.
+- Deleting and clearing leave threads alone that got a reply you have not seen.
+
+Between that last check and the replacement there is an instant in which a write
+by another program could be lost. Programs that write often can rule that out by
+holding a lock on the storage directory while they read and write a file, as
+Neovim processes with Commentary do. It is [`flock(2)`](https://man7.org/linux/man-pages/man2/flock.2.html)
+on the directory itself, so there is no lock file to clean up:
+
+```sh
+flock .commentary sed -i 's/teh/the/' .commentary/2026-01-30-143000-123.md
+```
+
+Write the new contents to a temporary file and rename it, so that nobody reads
+half a file. Locks do not work on Windows and on some network file systems.
 
 #### Several Repositories
 

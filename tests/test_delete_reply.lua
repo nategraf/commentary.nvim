@@ -36,15 +36,15 @@ T["thread batch removes one file per thread and reports filesystem failures"] = 
   state.add_reply(a, "Reply")
   local b = state.add_comment({ id = "batch-b", file = "test.lua", line_start = 2, line_end = 2, comment = "B" })
   local a_thread, b_thread = state.get_comment(a).thread_id, state.get_comment(b).thread_id
-  local original_delete = vim.fn.delete
+  local original_unlink = vim.uv.fs_unlink
   local calls = 0
-  vim.fn.delete = function(path, ...)
+  vim.uv.fs_unlink = function(path, ...)
     calls = calls + 1
-    if path == test_dir .. "/" .. b .. ".md" then return -1 end
-    return original_delete(path, ...)
+    if path == test_dir .. "/" .. b .. ".md" then return nil, "EACCES" end
+    return original_unlink(path, ...)
   end
   local ok, result = pcall(state.delete_threads, { a_thread, b_thread, a_thread })
-  vim.fn.delete = original_delete
+  vim.uv.fs_unlink = original_unlink
   assert(ok, result)
   MiniTest.expect.equality(calls, 2)
   MiniTest.expect.equality({ result.threads, result.comments, #result.failures }, { 1, 2, 1 })
@@ -187,7 +187,8 @@ T["file storage keeps a thread in one stable file"] = function()
     timestamp = 1001,
     comment = "Reply",
   })
-  MiniTest.expect.equality(storage.add(reply), "reply")
+  local reply_id = storage.add(reply)
+  MiniTest.expect.equality(storage.get(reply_id).comment, "Reply")
 
   MiniTest.expect.equality(vim.fn.glob(test_dir .. "/*.md", false, true), { test_dir .. "/root.md" })
   storage.reload()

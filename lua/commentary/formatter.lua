@@ -43,8 +43,9 @@ end
 --- Format comments to markdown
 ---@param comments table[]
 ---@return string
+---@return { row: integer, comment: table }[] headers Where each comment starts, 0-based
 local function format_markdown(comments)
-  local lines = {}
+  local lines, headers = {}, {}
   local date_format = config.get("output.date_format")
 
   -- Header
@@ -78,6 +79,7 @@ local function format_markdown(comments)
 
     for _, comment in ipairs(file_comments) do
       -- Location header
+      table.insert(headers, { row = #lines, comment = comment })
       if comment.line_start == comment.line_end then
         table.insert(lines, string.format("### Line %d", comment.line_start))
       else
@@ -100,12 +102,12 @@ local function format_markdown(comments)
       end
 
       -- Comment text
-      table.insert(lines, comment.comment)
+      vim.list_extend(lines, vim.split(comment.comment, "\n", { plain = true }))
       table.insert(lines, "")
     end
   end
 
-  return table.concat(lines, "\n")
+  return table.concat(lines, "\n"), headers
 end
 
 --- Format comments to minimal format (flat, for AI)
@@ -130,6 +132,7 @@ end
 --- Format comments based on configured format
 ---@param comments table[]
 ---@return string
+---@return { row: integer, comment: table }[]? headers Rows where comments start, in the detailed format
 function M.format(comments)
   local format_type = config.get("output.format") or "detailed"
   if format_type == "minimal" then
@@ -197,110 +200,59 @@ end
 
 --- Parse markdown content
 ---@param content string
----@return table[]
+---@return table[] comments With the 0-based `row` of their header; their text can be empty
 function M.parse_markdown(content)
-  local lines = vim.split(content, "\n")
   local comments = {}
-  local current_comment = nil
+  local file, current, text
+  local in_context, seen_text = false, false
+
+  local function finish()
+    if current then
+      current.comment = vim.trim(table.concat(text, "\n"))
+      table.insert(comments, current)
+      current = nil
+    end
+  end
+
   local in_code_block = false
-  local i = 1
-
-  while i <= #lines do
-    local line = lines[i]
-
-    -- Skip empty lines and header
-    if line:match("^#%s+Code Review") or line:match("^%*%*Date%*%*:") or line:match("^%*%*Total Comments%*%*:") then
-      goto continue
-    end
-
-    -- File header
-    if line:match("^##%s+(.+)") then
-      -- Save any pending comment before starting new file
-      if current_comment and current_comment.comment and current_comment.comment ~= "" then
-        table.insert(comments, current_comment)
-      end
-
-      local file = line:match("^##%s+(.+)")
-      current_comment = { file = file }
-      goto continue
-    end
-
-    -- Line/Lines header
-    if line:match("^###%s+Line[s]?%s+") then
-      if current_comment and current_comment.comment then
-        -- Save previous comment
-        table.insert(comments, current_comment)
-      end
-
-      local single = line:match("^###%s+Line%s+(%d+)")
-      if single then
-        current_comment = {
-          file = current_comment and current_comment.file,
-          line_start = tonumber(single),
-          line_end = tonumber(single),
-          context_lines = {},
-          comment = "",
-        }
+  local lines = vim.split(content, "\n", { plain = true })
+  for index, line in ipairs(lines) do
+    local first, last = line:match("^###%s+Lines?%s+(%d+)%-?(%d*)%s*$")
+    if not in_code_block and first then
+      finish()
+      current = {
+        row = index - 1,
+        file = file,
+        line_start = tonumber(first),
+        line_end = tonumber(last ~= "" and last or first),
+        context_lines = {},
+      }
+      text, seen_text = {}, false
+    elseif not in_code_block and line:match("^##%s+.+") then
+      finish()
+      file = line:match("^##%s+(.+)")
+    elseif current and in_context then
+      if line:match("^```%s*$") then
+        in_context, in_code_block, seen_text = false, false, true
       else
-        local start, end_ = line:match("^###%s+Lines%s+(%d+)%-(%d+)")
-        if start and end_ then
-          current_comment = {
-            file = current_comment and current_comment.file,
-            line_start = tonumber(start),
-            line_end = tonumber(end_),
-            context_lines = {},
-            comment = "",
-          }
-        end
+        -- "123: code here"
+        table.insert(current.context_lines, line:match("^%d+: ?(.*)$"))
       end
-      goto continue
-    end
-
-    -- Context fences may include a Markdown info string such as ```lua.
-    if line:match("^```[^`]*$") then
-      in_code_block = not in_code_block
-      goto continue
-    end
-
-    -- Inside code block
-    if in_code_block and current_comment then
-      -- Parse context line (format: "123: code here")
-      local num, code = line:match("^(%d+):%s(.*)$")
-      if num and code then
-        table.insert(current_comment.context_lines, code)
+    elseif current then
+      if line:match("^```") then
+        -- A first fence with numbered lines is the commented code. Others belong to the text.
+        in_code_block = not in_code_block
+        in_context = in_code_block
+          and not seen_text
+          and vim.startswith(lines[index + 1] or "", current.line_start .. ":")
       end
-      goto continue
-    end
-
-    -- Skip Time line
-    if line:match("^%*%*Time%*%*:") then
-      goto continue
-    end
-
-    -- Comment text
-    if current_comment and not in_code_block and line ~= "" then
-      if current_comment.comment == "" then
-        current_comment.comment = line
-      else
-        current_comment.comment = current_comment.comment .. "\n" .. line
+      if not in_context and not (not seen_text and line:match("^%*%*Time%*%*:")) then
+        seen_text = seen_text or line:match("%S") ~= nil
+        table.insert(text, line)
       end
     end
-
-    ::continue::
-    i = i + 1
   end
-
-  -- Save last comment
-  if current_comment and current_comment.comment and current_comment.comment ~= "" then
-    table.insert(comments, current_comment)
-  end
-
-  -- Restore IDs and timestamps
-  for i, comment in ipairs(comments) do
-    comment.id = comment.id or (vim.fn.localtime() .. "_" .. i)
-    comment.timestamp = comment.timestamp or os.time()
-  end
-
+  finish()
   return comments
 end
 

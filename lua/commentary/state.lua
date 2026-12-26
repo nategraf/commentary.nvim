@@ -381,16 +381,31 @@ end
 
 --- Clear the comments of one project, or of all in use
 ---@param root string?
-function M.clear(root)
+---@param seen table[]? Comments the user agreed to delete. Threads that are new or changed since are kept.
+function M.clear(root, seen)
   assert_initialized()
-  local cleared = {}
+  local cleared, kept = {}, 0
   for _, space in ipairs(root and { workspace_for_change(root) } or workspaces) do
-    space.storage.clear()
+    if seen then
+      local own = vim.tbl_filter(function(comment) return comment.root == space.root end, seen)
+      for _, thread in pairs(require("commentary.thread").build_thread_tree(own)) do
+        local comments = vim.list_extend({ thread.root_comment }, thread.replies)
+        local ok, reason = space.storage.delete(thread.root_comment.id, comments)
+        kept = kept + ((ok or reason == "missing") and 0 or 1)
+      end
+    else
+      space.storage.clear()
+    end
     table.insert(cleared, space)
   end
   require("commentary.anchor").clear()
   finish_change(cleared, "editor")
-  vim.notify("All comments cleared")
+  if kept > 0 then
+    vim.notify(string.format("Comments cleared, except %d thread%s that changed in the meantime",
+      kept, kept == 1 and "" or "s"), vim.log.levels.WARN)
+  else
+    vim.notify("All comments cleared")
+  end
 end
 
 --- Add a comment to the project of its file
@@ -460,11 +475,13 @@ function M.reattach_thread(thread_id, context, expected, root)
   if not data then
     return false
   end
-  if expected then
-    for _, field in ipairs({ "id", "file", "line_start", "line_end", "anchor" }) do
-      if not vim.deep_equal(data.root_comment[field], expected[field]) then return false end
+  local function is_expected(root_comment)
+    for _, field in ipairs(expected and { "id", "file", "line_start", "line_end", "anchor" } or {}) do
+      if not vim.deep_equal(root_comment[field], expected[field]) then return false end
     end
+    return true
   end
+  if not is_expected(data.root_comment) then return false end
   local destination = context.root or workspace.root_for(vim.api.nvim_buf_get_name(context.bufnr))
   local captured = require("commentary.anchor").capture(vim.tbl_extend("force", context, { root = destination }))
   local updates = {
@@ -477,27 +494,26 @@ function M.reattach_thread(thread_id, context, expected, root)
   local space = workspace_for_change(data.root_comment.root)
   local changed = { space }
   if destination ~= space.root then
-    local comments = { data.root_comment }
-    vim.list_extend(comments, data.replies)
+    local comments = vim.list_extend({ data.root_comment }, data.replies)
     local target = workspace_for_change(destination)
     -- Remove the thread only after it is saved in its new place.
-    target.storage.adopt(vim.tbl_map(function(comment)
+    local copy = target.storage.adopt(vim.tbl_map(function(comment)
       return vim.tbl_extend("force", comment, updates)
     end, comments))
-    table.insert(changed, target)
-    if not space.storage.delete(data.root_comment.id) then
-      vim.notify("The thread was copied, but could not be removed from " .. space.root, vim.log.levels.WARN)
-    end
-  else
-    -- File storage keeps the location in shared thread frontmatter. Memory
-    -- storage keeps one copy per comment, so update replies there as well.
-    if not space.storage.update(data.root_comment.id, updates) then
+    if not space.storage.delete(data.root_comment.id, comments) then
+      -- It changed while it was copied. Leave it as it is.
+      target.storage.delete(copy)
       return false
     end
-    if space.storage == require("commentary.storage.memory") then
-      for _, reply in ipairs(data.replies) do
-        space.storage.update(reply.id, updates)
-      end
+    table.insert(changed, target)
+  else
+    local move = require("commentary.storage.edits").update(data.root_comment.id, updates)
+    local thread = space.storage.change(data.root_comment.id, function(thread)
+      if not is_expected(thread[1]) then return nil, "changed" end
+      return move(thread)
+    end)
+    if not thread then
+      return false
     end
   end
   require("commentary.anchor").clear()
@@ -509,53 +525,51 @@ end
 ---@param id string Comment ID
 ---@param updates table Fields to update
 ---@param root string?
+---@param seen table? The comment as the user saw it. If it is different by now, nothing is changed.
 ---@return boolean success
-function M.update_comment(id, updates, root)
-  local space, comment = find_comment(id, root)
+---@return string? reason See commentary.storage.edits
+---@return table? current The comment as it is now, if it changed
+function M.update_comment(id, updates, root, seen)
+  local space = find_comment(id, root)
   if not space then
-    return false
+    return false, "missing"
   end
   space = workspace_for_change(space.root)
-
-  -- Merge updates
-  local updated_comment = vim.tbl_extend("force", comment, updates)
-  -- Preserve id and timestamp
-  updated_comment.id = comment.id
-  updated_comment.timestamp = comment.timestamp
-
-  if not space.storage.update(id, updated_comment) then
-    return false
-  end
-  finish_change({ space }, "editor")
-  return true
+  local ok, reason, current = space.storage.update(id, updates, seen)
+  finish_change({ space }, ok and "editor" or "storage")
+  return ok, reason, current
 end
 
---- Delete a comment
+--- Delete a comment and the replies after it
 ---@param id string Comment ID
 ---@param root string?
+---@param seen table[]? Comments the user agreed to delete. If others would go too, nothing is deleted.
 ---@return boolean success
-function M.delete_comment(id, root)
+---@return string? reason
+function M.delete_comment(id, root, seen)
   local space, comment = find_comment(id, root)
   if not space then
-    return false
+    return false, "missing"
   end
   space = workspace_for_change(space.root)
   local removed_comments = with_root(
     space,
     require("commentary.thread").get_comment_and_followups(comment, space.storage.get_all())
   )
-  local success = space.storage.delete(id)
+  local success, reason = space.storage.delete(id, seen)
   if success then
-    -- Legacy thread files derive reply IDs from their position. Report the
-    -- logical cascade rather than storage-level identity changes caused by a
-    -- rewrite.
+    -- Report the logical cascade rather than storage-level identity changes
+    -- caused by a rewrite.
     finish_change({ space }, "editor", { added = {}, removed = removed_comments, updated = {} })
+  else
+    finish_change({ space }, "storage")
   end
-  return success
+  return success, reason
 end
 
 --- Delete complete threads with one UI refresh and change event per batch.
----@param targets (string|{ id: string, root: string? })[] Thread IDs
+---@param targets (string|{ id: string, root: string?, seen: table[]? })[] Thread IDs, and the comments that the user
+--- agreed to delete
 function M.delete_threads(targets)
   local threads = reload_threads()
   local result = { threads = 0, comments = 0, failures = {} }
@@ -572,13 +586,14 @@ function M.delete_threads(targets)
         table.insert(changed, space)
       end
       -- Both backends delete the entire thread when given its root ID.
-      local ok, deleted = pcall(space.storage.delete, data.root_comment.id)
+      local seen_comments = type(target) == "table" and target.seen or nil
+      local ok, deleted, reason = pcall(space.storage.delete, data.root_comment.id, seen_comments)
       if ok and deleted then
         result.threads = result.threads + 1
         table.insert(removed, data.root_comment)
         vim.list_extend(removed, data.replies)
       else
-        table.insert(result.failures, id .. ": " .. (ok and "deletion failed" or tostring(deleted)))
+        table.insert(result.failures, id .. ": " .. (ok and "not deleted, " .. require("commentary.storage.edits").explain(reason) or tostring(deleted)))
       end
     end
   end
@@ -589,24 +604,40 @@ function M.delete_threads(targets)
   return result
 end
 
---- Replace all comments of a project (used for preview editing)
----@param new_comments table[] New comments array
+--- Change and delete comments of a project, and add new ones, as edited together
+--- in the preview. Each thread is changed completely or not at all.
+---@param revisions { seen: table, text: string? }[] Without text, delete the comment
+---@param additions table[] New comments
 ---@param root string? Defaults to the project of the current directory
-function M.replace_comments(new_comments, root)
+---@return { seen: table, reason: string }[] failures Revisions that were not made
+function M.revise_comments(revisions, additions, root)
   assert_initialized()
   local space = workspace_for_change(root or M.project_root())
-
-  require("commentary.anchor").clear()
-
-  -- Clear existing comments
-  space.storage.clear()
-
-  -- Add all new comments
-  for _, comment in ipairs(new_comments) do
+  local threads, order, failures = {}, {}, {}
+  for _, revision in ipairs(revisions) do
+    local key = require("commentary.thread").key(revision.seen)
+    if not threads[key] then
+      threads[key] = {}
+      table.insert(order, key)
+    end
+    table.insert(threads[key], revision)
+  end
+  for _, key in ipairs(order) do
+    local thread, reason = space.storage.change(
+      threads[key][1].seen.id,
+      require("commentary.storage.edits").revise(threads[key])
+    )
+    if not thread then
+      for _, revision in ipairs(threads[key]) do
+        table.insert(failures, { seen = revision.seen, reason = reason })
+      end
+    end
+  end
+  for _, comment in ipairs(additions) do
     space.storage.add(comment)
   end
-
   finish_change({ space }, "editor")
+  return failures
 end
 
 --- Get session metadata
@@ -643,19 +674,19 @@ end
 ---@param reply_text string Reply text
 ---@param root string?
 ---@return string|nil reply_id
+---@return string? reason
 function M.add_reply(parent_id, reply_text, root)
   local space, parent = find_comment(parent_id, root)
   if not space then
-    vim.notify("Parent comment not found", vim.log.levels.ERROR)
-    return nil
+    return nil, "missing"
   end
   space = workspace_for_change(space.root)
 
   -- Always create a reply to the thread, not nested under specific comment
-  local id = space.storage.add(require("commentary.thread").create_reply(parent, reply_text))
+  local id, reason = space.storage.add(require("commentary.thread").create_reply(parent, reply_text))
 
   finish_change({ space }, "editor")
-  return id
+  return id, reason
 end
 
 --- Get all comments in a thread

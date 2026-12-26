@@ -75,6 +75,23 @@ function M.display_file(comment)
   return vim.fn.fnamemodify(comment.root .. "/" .. file, ":~:.")
 end
 
+--- The lines of a comment, for people.
+---@param comment table
+---@return string
+function M.line_label(comment)
+  if comment.line_start == comment.line_end then
+    return tostring(comment.line_start or 0)
+  end
+  return string.format("%d-%d", comment.line_start or 0, comment.line_end or 0)
+end
+
+--- The file and lines of a comment, for people.
+---@param comment table
+---@return string
+function M.location(comment)
+  return M.display_file(comment) .. ":" .. M.line_label(comment)
+end
+
 --- Get visual selection range
 --- Based on the context.lua implementation
 ---@return number start_line

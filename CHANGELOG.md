@@ -14,6 +14,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Telescope previews of comments and threads are rendered by md-mode.nvim.
 
 ### Fixed
+- Comments keep `---` lines, `###` headings, and blank lines, and commented code can contain code fences. Unknown fields in the frontmatter of a review file are kept.
+- Saving a preview in the `minimal` format no longer deletes all comments; it cannot be edited.
+- Times in review files are written in one format whatever `output.date_format` is, so that they can be read again.
 - Comments on files in another Git repository than the one Neovim was started in, such as `~/notes` from `~`, keep their sign and can be opened.
 - Comments added within the same millisecond, by a script or by two Neovim processes, no longer overwrite each other.
 - Comments on lines hidden by another plugin, such as the source of a drawn diagram, can be reached, opened, and edited from the visible line; commenting there covers the whole hidden block.
@@ -22,13 +25,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Comment views no longer open above the cursor just because the line number exceeds the window height.
 
 ### Changed
+- Changes to review files no longer undo each other. Each one is made to the thread as it is in the file at that moment, under a lock that other programs can take too. If the comment itself changed since you opened it, your edit is refused and your text stays in its window; saving again replaces the other version. Deleting and clearing spare replies and threads that you were not shown.
+- Saving the preview changes only the comments that you edited there. It used to write all comments anew, without their threads, authors, times and anchors. Changing a line number in the preview no longer moves a comment; use `:CommentaryReattach`.
 - With a relative storage directory, comments are stored in the Git repository of the commented file instead of the one Neovim was started in. The comments of all open files' repositories, and of the current directory's, are loaded together. Comments that are already stored stay where they are.
 - Preview, save, copy, and clear act on the repository of the current file. `:CommentaryReattach` on a file in another repository moves the thread there.
 - Comment windows with a border use the background of the text (`CommentaryFloat`, `CommentaryFloatBorder`) instead of `NormalFloat`.
 - Comment input sizing uses rendered screen lines and reserves wrap-boundary cursor space, preventing text from disappearing while typing.
 - Thread pickers share collection and sorting preparation across Telescope, fzf-lua, and quickfix.
 - Root comments receive their thread identity in one storage write, without a delete/recreate cycle.
-- Review-file writes publish by atomic replacement; failed writes leave the original intact. Concurrent-writer coordination remains a separate concern.
+- Review-file writes publish by atomic replacement; failed writes leave the original intact.
 - Open comment threads in directional splits with `<leader>rwh`, `rwj`, `rwk`, and `rwl`; `<leader>rs` remains floating.
 - Escape no longer closes comment input or view windows; use `q` to close them.
 - Exact historical source hashes can recover missing anchor provenance with `:CommentaryRecover`.

@@ -1,5 +1,7 @@
 local M = {}
 
+local edits = require("commentary.storage.edits")
+
 -- In-memory storage implementation
 local session = {
   active = false,
@@ -60,48 +62,73 @@ function M.get(id)
   return nil
 end
 
+--- The comments of a thread
+---@param id string ID of any comment in it
+---@return table[] thread
+function M.thread(id)
+  local comment = M.get(id)
+  if not comment then
+    return {}
+  elseif not comment.thread_id then
+    return { comment }
+  end
+  return vim.tbl_filter(function(other) return other.thread_id == comment.thread_id end, M.get_all())
+end
+
+--- Change a thread
+---@param id string ID of any comment in it
+---@param edit CommentaryEdit
+---@return table[]? thread
+---@return string? reason
+---@return table? current
+function M.change(id, edit)
+  local before = M.thread(id)
+  if #before == 0 then
+    return nil, "missing"
+  end
+  local after, reason, current = edit(before)
+  if not after then
+    return nil, reason, current
+  end
+  local old, new = {}, {}
+  for _, comment in ipairs(before) do old[comment.id] = true end
+  for _, comment in ipairs(after) do new[comment.id] = comment end
+  local comments = {}
+  for _, comment in ipairs(session.comments) do
+    if not old[comment.id] then
+      table.insert(comments, comment)
+    elseif new[comment.id] then
+      table.insert(comments, new[comment.id])
+      new[comment.id] = nil
+    end
+  end
+  for _, comment in ipairs(after) do
+    if new[comment.id] then table.insert(comments, comment) end
+  end
+  session.comments = comments
+  return after
+end
+
 --- Update a comment
 ---@param id string Comment ID
 ---@param updates table Fields to update
+---@param seen table? The comment that the user edited
 ---@return boolean success
-function M.update(id, updates)
-  for index, comment in ipairs(session.comments) do
-    if comment.id == id then
-      local updated_comment = vim.tbl_extend("force", comment, updates)
-      updated_comment.id = comment.id
-      updated_comment.timestamp = comment.timestamp
-      session.comments[index] = updated_comment
-      return true
-    end
-  end
-  return false
+---@return string? reason
+---@return table? current
+function M.update(id, updates, seen)
+  local thread, reason, current = M.change(id, edits.update(id, updates, seen))
+  return thread ~= nil, reason, current
 end
 
---- Delete a comment by ID
+--- Delete a comment and the replies after it
 ---@param id string
+---@param seen table[]? Comments that the user agreed to delete
 ---@return boolean success
-function M.delete(id)
-  local target
-  for _, comment in ipairs(session.comments) do
-    if comment.id == id then
-      target = comment
-      break
-    end
-  end
-  if not target then
-    return false
-  end
-
-  local removed = require("commentary.thread").get_comment_and_followups(target, session.comments)
-  local removed_ids = {}
-  for _, comment in ipairs(removed) do
-    removed_ids[comment.id] = true
-  end
-
-  session.comments = vim.tbl_filter(function(comment)
-    return not removed_ids[comment.id]
-  end, session.comments)
-  return true
+---@return string? reason
+function M.delete(id, seen)
+  local thread, reason = M.change(id, edits.delete(id, seen))
+  return thread ~= nil, reason
 end
 
 --- Clear all comments

@@ -20,9 +20,9 @@ local T = MiniTest.new_set({ hooks = {
 
 local function add_thread(text)
   local id = state.add_comment({ file = "example.lua", line_start = 1, line_end = 1, comment = text })
-  state.add_reply(id, "Reply")
+  local reply = state.add_reply(id, "Reply")
   local root = state.get_comment(id)
-  return { id = root.thread_id, data = { root_comment = root, replies = { { comment = "Reply" } } } }
+  return { id = root.thread_id, data = { root_comment = root, replies = { state.get_comment(reply) } } }
 end
 
 T["batch deduplicates and reports one event with every removed comment"] = function()

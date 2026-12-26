@@ -1,13 +1,31 @@
 local M = {}
 
+--- The whole contents of a file.
+---@param path string
+---@return string? content Nil when there is no such file
+function M.read(path)
+  local file, err, code = io.open(path, "rb")
+  if not file then
+    if code == 2 then return nil end
+    error("Cannot read review file " .. path .. ": " .. tostring(err))
+  end
+  local content, read_err = file:read("*a")
+  file:close()
+  if not content then error("Cannot read review file " .. path .. ": " .. tostring(read_err)) end
+  return content
+end
+
 --- Replace a review file without exposing truncated/partially written contents.
---- This is atomic publication, not a concurrent read-modify-write transaction.
+--- Callers that read it first hold commentary.storage.lock. `expected` catches
+--- programs that do not use the lock, up to the moment before the replacement.
 ---@param path string
 ---@param content string
----@return boolean
-function M.write(path, content)
+---@param expected string? Do nothing when the file has other contents by now
+---@return boolean written
+---@return "changed"|nil reason
+function M.write(path, content, expected)
   local uv = vim.uv
-  local fd, temporary
+  local fd, temporary, changed
   local ok, err = pcall(function()
     local stat, stat_err, code = uv.fs_lstat(path)
     if not stat and code ~= "ENOENT" then error(stat_err) end
@@ -29,13 +47,17 @@ function M.write(path, content)
     local closed, close_err = uv.fs_close(fd)
     fd = nil
     assert(closed, close_err)
+    if expected and M.read(path) ~= expected then
+      changed = true
+      return
+    end
     assert(uv.fs_rename(temporary, path))
     temporary = nil
   end)
   if fd then uv.fs_close(fd) end
   if temporary then uv.fs_unlink(temporary) end
   if not ok then vim.notify("Could not save review file " .. path .. ": " .. tostring(err), vim.log.levels.ERROR) end
-  return ok
+  return ok and not changed, changed and "changed" or nil
 end
 
 --- Claim a path that does not exist yet by creating it empty. Only one caller
