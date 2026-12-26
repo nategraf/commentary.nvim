@@ -10,6 +10,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Added
 - `ui.margin` shows whole threads beside the text, level with the lines they are about. In narrow windows they shrink to one line at the end of the text; `narrow` can instead put them below the text or in a popup for the current line.
 
+- The comment input follows the height of its text when md-mode.nvim renders it.
+
 ### Fixed
 - Comments on lines hidden by another plugin, such as the source of a drawn diagram, can be reached, opened, and edited from the visible line; commenting there covers the whole hidden block.
 - A relative storage directory resolves from the project root even when it already exists, so candidate searches skip review files.
@@ -17,6 +19,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Comment views no longer open above the cursor just because the line number exceeds the window height.
 
 ### Changed
+- Comment windows with a border use the background of the text (`CommentaryFloat`, `CommentaryFloatBorder`) instead of `NormalFloat`.
 - Comment input sizing uses rendered screen lines and reserves wrap-boundary cursor space, preventing text from disappearing while typing.
 - Thread pickers share collection and sorting preparation across Telescope, fzf-lua, and quickfix.
 - Root comments receive their thread identity in one storage write, without a delete/recreate cycle.

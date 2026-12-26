@@ -200,6 +200,10 @@ function M.setup(opts)
   -- Create highlight groups
   vim.api.nvim_set_hl(0, "CommentarySign", { link = "Comment", default = true })
   vim.api.nvim_set_hl(0, "CommentaryVirtualText", { link = "Comment", default = true })
+  -- Windows with a border have the background of the text.
+  vim.api.nvim_set_hl(0, "CommentaryFloat", { link = "Normal", default = true })
+  local border = vim.api.nvim_get_hl(0, { name = "FloatBorder", link = false })
+  vim.api.nvim_set_hl(0, "CommentaryFloatBorder", { fg = border.fg, default = true })
   vim.api.nvim_set_hl(0, "CommentaryMargin", { link = "Normal", default = true })
   vim.api.nvim_set_hl(0, "CommentaryMarginMeta", { link = "Comment", default = true })
   vim.api.nvim_set_hl(0, "CommentaryMarginBar", { link = "Comment", default = true })

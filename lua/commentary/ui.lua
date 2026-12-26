@@ -72,6 +72,12 @@ end
 
 M._row_beside = row_beside
 
+local function set_float_colors(win)
+  vim.wo[win][0].winhighlight = "NormalFloat:CommentaryFloat,FloatBorder:CommentaryFloatBorder"
+end
+
+M._set_float_colors = set_float_colors
+
 local function border_rows(border)
   return (border == nil or border == "none" or border == "") and 0 or 2
 end
@@ -345,6 +351,7 @@ function M.show_comment_input(callback, context, title, initial_text)
     title_pos = conf.title_pos,
   })
 
+  set_float_colors(win)
   -- Ensure wrap options are set for the window
   vim.api.nvim_win_set_option(win, "wrap", true)
   vim.api.nvim_win_set_option(win, "linebreak", true)
@@ -532,6 +539,20 @@ function M.show_comment_input(callback, context, title, initial_text)
     buffer = buf,
     callback = adjust_window_height,
   })
+  -- md-mode.nvim renders the text after these events, and that changes its height.
+  local drawn = vim.api.nvim_create_autocmd("User", {
+    pattern = "MdModeDraw",
+    callback = function(event)
+      if event.data and event.data.buf == buf then
+        adjust_window_height()
+      end
+    end,
+  })
+  vim.api.nvim_create_autocmd("BufWipeout", {
+    buffer = buf,
+    once = true,
+    callback = function() pcall(vim.api.nvim_del_autocmd, drawn) end,
+  })
 
   -- Also trigger on cursor movement in insert mode to catch new lines immediately
   vim.api.nvim_buf_set_keymap(buf, "i", "<CR>", "", {
@@ -590,7 +611,7 @@ function M.show_preview(content, format)
     local row = math.floor((vim.o.lines - height) / 2)
     local col = math.floor((vim.o.columns - width) / 2)
 
-    vim.api.nvim_open_win(buf, true, {
+    local win = vim.api.nvim_open_win(buf, true, {
       relative = "editor",
       row = row,
       col = col,
@@ -601,6 +622,7 @@ function M.show_preview(content, format)
       title = float_conf.title,
       title_pos = float_conf.title_pos,
     })
+    set_float_colors(win)
   end
 
   -- Set buffer content and options
@@ -696,6 +718,7 @@ function M.show_comment_list(comments, opts)
   }
   local win = vim.api.nvim_open_win(buf, true, window_config)
 
+  set_float_colors(win)
   -- Enable word wrap in the floating window
   vim.api.nvim_win_set_option(win, "wrap", true)
   vim.api.nvim_win_set_option(win, "linebreak", true)

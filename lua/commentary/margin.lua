@@ -260,6 +260,7 @@ local function draw_float(win, threads)
     focusable = false,
     noautocmd = true,
   })
+  require("commentary.ui")._set_float_colors(float)
 end
 
 local function close_margin(win)

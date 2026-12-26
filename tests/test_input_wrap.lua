@@ -77,4 +77,23 @@ T["multiline input remains visible across resize and respects the height cap"] =
   MiniTest.expect.equality(child.api.nvim_win_get_height(0), 10)
 end
 
+T["the window takes the height of text that md-mode.nvim renders"] = function()
+  child.type_keys(string.rep("x", 45))
+  MiniTest.expect.equality(child.api.nvim_win_get_height(0), 3)
+  child.lua([[
+    vim.wo.conceallevel, vim.wo.concealcursor = 2, "nvic"
+    vim.api.nvim_buf_set_extmark(0, vim.api.nvim_create_namespace("x"), 0, 5, { end_col = 40, conceal = "" })
+    vim.wo.wrap = false
+    vim.api.nvim_exec_autocmds("User", { pattern = "MdModeDraw", data = { buf = 0 } })
+  ]])
+  MiniTest.expect.equality(child.api.nvim_win_get_height(0), 3)
+  child.lua([[vim.api.nvim_exec_autocmds("User", { pattern = "MdModeDraw", data = { buf = vim.api.nvim_get_current_buf() } })]])
+  MiniTest.expect.equality(child.api.nvim_win_get_height(0), 1)
+end
+
+T["the window has the background of the text"] = function()
+  local rules = child.lua_get("vim.wo.winhighlight")
+  assert(rules:find("NormalFloat:CommentaryFloat", 1, true), rules)
+end
+
 return T
