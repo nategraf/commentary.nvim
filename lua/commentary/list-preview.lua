@@ -13,6 +13,19 @@ local function enable_wrapping(previewer)
   vim.wo[winid].breakindent = true
 end
 
+--- Fill a preview with Markdown. The name lets md-mode.nvim render it.
+local function show(previewer, lines)
+  local buf = previewer.state.bufnr
+  enable_wrapping(previewer)
+  if vim.api.nvim_buf_get_name(buf) == "" then
+    vim.api.nvim_buf_set_name(buf, "commentary://picker/" .. buf)
+  end
+  vim.bo[buf].modifiable = true
+  vim.api.nvim_buf_set_lines(buf, 0, -1, false, lines)
+  vim.bo[buf].filetype = "markdown"
+  vim.bo[buf].modifiable = false
+end
+
 --- Format a thread for picker previews.
 ---@param thread_info table Thread list entry
 ---@return string[] lines
@@ -33,23 +46,8 @@ function M.telescope_comment_previewer()
     get_buffer_by_name = function(_, entry)
       return entry.value.id or tostring(entry.value)
     end,
-    define_preview = function(self, entry, status)
-      local comment_data = entry.value
-      local bufnr = self.state.bufnr
-      enable_wrapping(self)
-
-      -- Use formatter for preview (no ANSI for Telescope)
-      local lines = formatter.format_view({ comment_data })
-
-      -- Make buffer modifiable before setting content
-      vim.api.nvim_buf_set_option(bufnr, "modifiable", true)
-
-      -- Set buffer content
-      vim.api.nvim_buf_set_lines(bufnr, 0, -1, false, lines)
-      vim.api.nvim_buf_set_option(bufnr, "filetype", "markdown")
-
-      -- Make it read-only after setting content
-      vim.api.nvim_buf_set_option(bufnr, "modifiable", false)
+    define_preview = function(self, entry)
+      show(self, formatter.format_view({ entry.value }))
     end,
   })
 end
@@ -63,15 +61,8 @@ function M.telescope_thread_previewer()
     get_buffer_by_name = function(_, entry)
       return entry.value.id or tostring(entry.value)
     end,
-    define_preview = function(self, entry, status)
-      local bufnr = self.state.bufnr
-      local lines = M.format_thread(entry.value)
-      enable_wrapping(self)
-
-      vim.api.nvim_set_option_value("modifiable", true, { buf = bufnr })
-      vim.api.nvim_buf_set_lines(bufnr, 0, -1, false, lines)
-      vim.api.nvim_set_option_value("filetype", "markdown", { buf = bufnr })
-      vim.api.nvim_set_option_value("modifiable", false, { buf = bufnr })
+    define_preview = function(self, entry)
+      show(self, M.format_thread(entry.value))
     end,
   })
 end

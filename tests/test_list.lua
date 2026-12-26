@@ -355,4 +355,24 @@ T["detached threads open without navigating to a stale source location"] = funct
   MiniTest.expect.equality(vim.api.nvim_get_current_buf(), buf)
 end
 
+T["Telescope previews are Markdown that md-mode.nvim recognizes"] = function()
+  local old = package.loaded["telescope.previewers"]
+  package.loaded["telescope.previewers"] = { new_buffer_previewer = function(opts) return opts end }
+  local previewers = { preview.telescope_comment_previewer(), preview.telescope_thread_previewer() }
+  package.loaded["telescope.previewers"] = old
+  local comment = { id = "a", thread_id = "a", author = "sam", timestamp = 1, comment = "see [docs](x)" }
+  for index, value in ipairs({ comment, { id = "a", data = { root_comment = comment, replies = {} } } }) do
+    local buf = vim.api.nvim_create_buf(false, true)
+    -- A preview is filled again when its entry is selected again.
+    for _ = 1, 2 do
+      previewers[index].define_preview({ state = { bufnr = buf } }, { value = value })
+    end
+    MiniTest.expect.equality(vim.api.nvim_buf_get_name(buf), "commentary://picker/" .. buf)
+    MiniTest.expect.equality(vim.bo[buf].filetype, "markdown")
+    MiniTest.expect.equality(vim.bo[buf].modifiable, false)
+    MiniTest.expect.equality(vim.api.nvim_buf_get_lines(buf, 2, 3, false), { "see [docs](x)" })
+    vim.api.nvim_buf_delete(buf, { force = true })
+  end
+end
+
 return T

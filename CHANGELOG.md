@@ -11,6 +11,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `ui.margin` shows whole threads beside the text, level with the lines they are about. In narrow windows they shrink to one line at the end of the text; `narrow` can instead put them below the text or in a popup for the current line.
 
 - The comment input follows the height of its text when md-mode.nvim renders it.
+- Telescope previews of comments and threads are rendered by md-mode.nvim.
 
 ### Fixed
 - Comments on lines hidden by another plugin, such as the source of a drawn diagram, can be reached, opened, and edited from the visible line; commenting there covers the whole hidden block.
