@@ -244,12 +244,13 @@ local function attached_comment_lines()
   return lines
 end
 
---- The comments on the line at the cursor or, when there are none, on its file.
+--- The comments on the line at the cursor. Those on the file as a whole are on
+--- line 1, where they are announced.
 local function comments_at_cursor()
   local file = buffer_file(vim.api.nvim_get_current_buf())
   local row = vim.api.nvim_win_get_cursor(0)[1]
   local comments = state.get_comments_at_location(file, row, utils.last_line_at(0, row))
-  return #comments > 0 and comments or state.get_file_comments(file)
+  return row == 1 and vim.list_extend(state.get_file_comments(file), comments) or comments
 end
 
 local function jump_comment(direction)

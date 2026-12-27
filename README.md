@@ -353,8 +353,8 @@ replies and appears in the pickers, the preview, and exports like any other, bef
 the comments on lines. In the file it is announced at the end of the first line
 (or at the top of the margin), without a sign, and `[r` and `]r` pass over it.
 
-To show, answer, edit, or delete it, use the usual keys on any line that has no
-comment of its own. It follows the file when Git detects a rename;
+To show, answer, edit, or delete it, use the usual keys on line 1. If that line
+has comments of its own, you can choose between them. It follows the file when Git detects a rename;
 `:CommentaryReattach` moves it to the current file.
 
 ### Visual Mode Selection

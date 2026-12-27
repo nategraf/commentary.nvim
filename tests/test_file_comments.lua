@@ -114,12 +114,17 @@ T["is announced at the top of the file"] = function()
   match(texts[1][2], "File: About the file")
 end
 
-T["the commands at the cursor find it where no line has a comment"] = function()
+T["the commands at the cursor find it on line 1 only"] = function()
   local comment = add()
   add_line(2, "Line")
   local shown
   ui.show_comment_list = function(comments) shown = vim.tbl_map(function(c) return c.comment end, comments) end
   vim.api.nvim_win_set_cursor(0, { 3, 0 })
+  commentary.show_comment_at_cursor()
+  same(shown, nil)
+  commentary.reply_to_comment_at_cursor()
+  same(messages[#messages], "No comment at cursor position")
+  vim.api.nvim_win_set_cursor(0, { 1, 0 })
   commentary.show_comment_at_cursor()
   same(shown, { "About the file" })
   type_comment("Reply", commentary.reply_to_comment_at_cursor)
@@ -130,7 +135,7 @@ T["the commands at the cursor find it where no line has a comment"] = function()
   commentary.show_comment_at_cursor()
   same(shown, { "Line" })
 
-  vim.api.nvim_win_set_cursor(0, { 3, 0 })
+  vim.api.nvim_win_set_cursor(0, { 1, 0 })
   local labels
   vim.ui.select = function(items, options, callback)
     labels = vim.tbl_map(options.format_item or tostring, items)
@@ -142,6 +147,17 @@ T["the commands at the cursor find it where no line has a comment"] = function()
   commentary.delete_comment_at_cursor()
   same(#state.get_file_comments("a.lua"), 0)
   same(#state.get_comments(), 1)
+end
+
+T["line 1 offers its own comments as well"] = function()
+  add_line(1, "Line")
+  add()
+  local labels
+  vim.ui.select = function(items, options) labels = vim.tbl_map(options.format_item, items) end
+  commentary.edit_comment_at_cursor()
+  same(#labels, 2)
+  match(labels[1], "About the file")
+  match(labels[2], "Line")
 end
 
 T["the picker shows it before the lines of its file"] = function()
