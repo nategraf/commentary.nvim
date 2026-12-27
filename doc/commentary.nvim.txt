@@ -138,7 +138,7 @@ the next thread is close. "…" marks a shortened one, and "+2" tells that it
 has two replies. Move the cursor to its lines to see all of it.
 
 The margin gets wider, up to |commentary-ui.margin.max_width|, when the code
-has more than |commentary-ui.margin.min_text_width| columns: the code and the
+has more than |commentary-ui.margin.text_width| columns: the code and the
 margin share the extra columns equally. In a window that is too narrow for
 both, comments show as |commentary-ui.margin.narrow| says.
 
@@ -351,6 +351,7 @@ options with their defaults: >lua
           enabled = false,
           width = 34,
           max_width = 60,
+          text_width = 100,
           max_lines = 4,
           min_text_width = 80,
           narrow = "eol",
@@ -434,6 +435,10 @@ ui.margin.width                                   *commentary-ui.margin.width*
 ui.margin.max_width                           *commentary-ui.margin.max_width*
         The most columns for the text of comments. With the same value as
         `width`, or a smaller one, the margin always has the same width.
+
+ui.margin.text_width                         *commentary-ui.margin.text_width*
+        The columns that the code gets before the margin becomes wider than
+        `width`.
 
 ui.margin.max_lines                           *commentary-ui.margin.max_lines*
         The most lines to show of a thread that the cursor is not on. 0 shows

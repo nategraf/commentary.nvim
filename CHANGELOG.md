@@ -12,7 +12,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Replies have IDs that are stored with them, so a reply stays the same one when others are added, moved, or deleted in the file. Older review files get IDs when their thread is next changed. Older versions of the plugin show the hidden line with the ID as part of the text, and keep it.
 - `:help commentary.nvim`: a help file, with tags for every command, option, function and event.
 - `ui.margin.max_lines` limits how many lines of a thread the margin shows, 4 by default. The thread under the cursor is complete.
-- `ui.margin.max_width`: the margin takes half of the columns that the text can spare, up to 60 columns of text.
+- `ui.margin.max_width`: where the text has more than `ui.margin.text_width` (100) columns, the margin takes half of the others, up to 60 columns of text.
 - `ui.margin` shows whole threads beside the text, level with the lines they are about. In narrow windows they shrink to one line at the end of the text; `narrow` can instead put them below the text or in a popup for the current line.
 
 - The comment input follows the height of its text when md-mode.nvim renders it.
@@ -34,6 +34,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - A relative storage directory resolves from the project root even when it already exists, so candidate searches skip review files.
 - Comment input and comment views open beside the commented text instead of over it when lines wrap, carry virtual lines, or are concealed.
 - Comment views no longer open above the cursor just because the line number exceeds the window height.
+
+### Removed
+- `integrations.picker`, which had no effect. The list uses Telescope, or else fzf-lua, or else the quickfix list.
 
 ### Changed
 - Changes to review files no longer undo each other. Each one is made to the thread as it is in the file at that moment, under a lock that other programs can take too. If the comment itself changed since you opened it, your edit is refused and your text stays in its window; saving again replaces the other version. Deleting and clearing spare replies and threads that you were not shown.

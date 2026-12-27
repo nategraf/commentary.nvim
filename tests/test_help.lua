@@ -27,7 +27,6 @@ local function actual_defaults()
     options.keymaps[action] = mapping.key
   end
   options.comment.storage.memory = nil -- Has no settings.
-  options.integrations.picker = nil -- Has no effect.
   return options
 end
 

@@ -132,6 +132,7 @@ require('commentary').setup({
       enabled = false,
       width = 34,
       max_width = 60,
+      text_width = 100,
       max_lines = 4,
       min_text_width = 80,
       narrow = "eol",

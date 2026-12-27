@@ -37,15 +37,16 @@ local function widest()
 end
 
 --- Columns for a margin window, when `available` is shared with the text and the
---- separator. What the text can spare beyond the narrowest margin is halved.
+--- separator. What is left after `text_width` columns for the text is halved.
 ---@param available integer
 ---@return integer? width Nil when it does not fit
 local function width_for(available)
   local config = options()
-  local spare = available - 1 - config.min_text_width - config.width - frame
-  if spare < 0 then
+  local text = available - 1 - config.width - frame
+  if text < config.min_text_width then
     return nil
   end
+  local spare = math.max(0, text - math.max(config.min_text_width, config.text_width))
   return math.min(config.width + math.floor(spare / 2), widest()) + frame
 end
 

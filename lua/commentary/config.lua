@@ -47,6 +47,8 @@ local defaults = {
       -- where the window has room to spare
       width = 34,
       max_width = 60,
+      -- Columns for the text before the margin gets any wider
+      text_width = 100,
       -- Lines to show of a thread, unless the cursor is on it (0 means all)
       max_lines = 4,
       -- The margin is only shown when the text keeps at least this many columns
@@ -168,8 +170,6 @@ local defaults = {
   },
   -- Integration settings
   integrations = {
-    -- Automatically detect and use available pickers
-    picker = "auto", -- 'auto', 'telescope', 'fzf-lua', 'snacks', false
     -- Thread order from top to bottom: 'activity', 'file', or a comparator.
     thread_sort = "activity",
     delete_threads_key = "<C-g>",

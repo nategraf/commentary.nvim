@@ -239,11 +239,13 @@ T["the margin shares spare room with the text, and other windows keep theirs"] =
   end
   MiniTest.expect.equality(widths(), { 80, 38 })
   vim.o.columns = 139
-  MiniTest.expect.equality(widths(), { 90, 48 })
+  MiniTest.expect.equality(widths(), { 100, 38 })
+  vim.o.columns = 159
+  MiniTest.expect.equality(widths(), { 110, 48 })
   vim.o.columns = 219
   MiniTest.expect.equality(widths(), { 154, 64 })
-  vim.o.columns = 139
-  MiniTest.expect.equality(widths(), { 90, 48 })
+  vim.o.columns = 159
+  MiniTest.expect.equality(widths(), { 110, 48 })
 
   vim.o.columns = 219
   widths()
@@ -251,14 +253,14 @@ T["the margin shares spare room with the text, and other windows keep theirs"] =
   local other = vim.api.nvim_get_current_win()
   vim.wo[other].winfixwidth = true
   vim.api.nvim_set_current_win(source)
-  for _, columns in ipairs({ 219, 170, 219 }) do
+  for _, columns in ipairs({ 219, 190, 170, 219 }) do
     vim.o.columns = columns
     vim.wait(60)
     local got = widths()
     local shared = columns - 41 - 1
     MiniTest.expect.equality(vim.api.nvim_win_get_width(other), 40)
     MiniTest.expect.equality(got[1] + got[2], shared)
-    MiniTest.expect.equality(got[2], math.min(34 + math.floor((shared + 1 - 119) / 2), 60) + 4)
+    MiniTest.expect.equality(got[2], math.min(34 + math.floor(math.max(0, shared + 1 - 139) / 2), 60) + 4)
   end
 end
 
