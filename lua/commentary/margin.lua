@@ -105,12 +105,9 @@ local function thread_lines(thread, width)
     for _, text in ipairs(wrap(comment.comment, width - #indent)) do
       table.insert(lines, { indent .. text, "CommentaryMargin" })
     end
-    local meta = comment.author or "Unknown"
+    local meta = (thread.on_file and index == 1 and "File · " or "") .. (comment.author or "Unknown")
     if comment.timestamp then
       meta = meta .. " · " .. os.date("%b %d %H:%M", comment.timestamp)
-    end
-    if thread.on_file and index == 1 then
-      meta = meta .. " · on the file"
     end
     table.insert(lines, { indent .. meta, "CommentaryMarginMeta" })
   end
@@ -299,6 +296,8 @@ end
 local function margin_for(win, count)
   local config = options()
   if hosts[win] then
+    -- The host may have come after a margin was opened here, which takes its room.
+    close_margin(win)
     return hosts[win].window(count, config.width)
   end
   local margin = valid(owned[win]) and owned[win] or nil

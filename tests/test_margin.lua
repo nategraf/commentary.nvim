@@ -224,4 +224,16 @@ T["disabled margins open nothing"] = function()
   MiniTest.expect.equality(virtual_lines(buf), {})
 end
 
+T["a host that comes later takes the place of the margin"] = function()
+  local win, buf = open({ "one", "two" }, { { 1, "Note" } })
+  MiniTest.expect.equality(margin.mode(buf), "margin")
+  local wins = #vim.api.nvim_tabpage_list_wins(0)
+  margin.set_host(win, { window = function() return nil end })
+  margin.refresh()
+  vim.wait(60)
+  MiniTest.expect.equality(#vim.api.nvim_tabpage_list_wins(0), wins - 1)
+  MiniTest.expect.equality(margin.mode(buf), "eol")
+  margin.set_host(win, nil)
+end
+
 return T

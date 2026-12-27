@@ -222,7 +222,7 @@ T["is resolved in the background too, with the margin on"] = function()
     for _, line in ipairs(mark[4].virt_lines) do table.insert(lines, line[3][1]) end
   end
   same({ lines[1], lines[3] }, { "About the file", "Line" })
-  match(lines[2], "on the file$")
+  match(lines[2], "^File · ")
   require("commentary.watch").stop()
 end
 
