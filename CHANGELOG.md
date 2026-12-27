@@ -10,6 +10,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Added
 - Comments on a file as a whole, with `:CommentaryFileComment` or `<leader>rf`. They have threads like others, follow the file through renames, and are reached with the usual keys from line 1.
 - Replies have IDs that are stored with them, so a reply stays the same one when others are added, moved, or deleted in the file. Older review files get IDs when their thread is next changed. Older versions of the plugin show the hidden line with the ID as part of the text, and keep it.
+- `:help commentary.nvim`: a help file, with tags for every command, option, function and event.
+- `ui.margin.max_lines` limits how many lines of a thread the margin shows, 4 by default. The thread under the cursor is complete.
+- `ui.margin.max_width`: the margin takes half of the columns that the text can spare, up to 60 columns of text.
 - `ui.margin` shows whole threads beside the text, level with the lines they are about. In narrow windows they shrink to one line at the end of the text; `narrow` can instead put them below the text or in a popup for the current line.
 
 - The comment input follows the height of its text when md-mode.nvim renders it.

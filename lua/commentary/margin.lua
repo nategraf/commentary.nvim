@@ -16,6 +16,7 @@ local ns_below = vim.api.nvim_create_namespace("CommentaryMarginBelow")
 
 local hosts = {} ---@type table<integer, CommentaryMarginHost>
 local owned = {} ---@type table<integer, integer> source window -> margin window
+local widths = {} ---@type table<integer, integer> source window -> width given to its margin
 local snapshot = {} ---@type table<integer, table[]> buffer -> comments
 local float, pending
 
@@ -25,6 +26,27 @@ end
 
 function M.enabled()
   return options().enabled == true
+end
+
+--- The bar and the blank columns beside the text of a comment.
+local frame = 4
+
+--- The most columns the text of a comment may take.
+local function widest()
+  return math.max(options().width, options().max_width or 0)
+end
+
+--- Columns for a margin window, when `available` is shared with the text and the
+--- separator. What the text can spare beyond the narrowest margin is halved.
+---@param available integer
+---@return integer? width Nil when it does not fit
+local function width_for(available)
+  local config = options()
+  local spare = available - 1 - config.min_text_width - config.width - frame
+  if spare < 0 then
+    return nil
+  end
+  return math.min(config.width + math.floor(spare / 2), widest()) + frame
 end
 
 --- Let a layout plugin provide the margin window for a source window.
@@ -138,7 +160,9 @@ end
 
 local function draw_margin(win, margin, threads)
   local height = vim.api.nvim_win_get_height(margin)
-  local width = math.min(vim.api.nvim_win_get_width(margin) - 4, options().width)
+  local width = math.min(vim.api.nvim_win_get_width(margin) - frame, widest())
+  local limit = options().max_lines or 0
+  limit = limit > 0 and limit or math.huge
   local notes = {}
   for _, thread in ipairs(threads) do
     local row = window_row(win, thread.first)
@@ -154,10 +178,13 @@ local function draw_margin(win, margin, threads)
   for index, note in ipairs(notes) do
     local start = math.max(note.row, free)
     local lines = thread_lines(note.thread, width)
-    -- A crowded comment is cut to the space above the next one. The comment
-    -- under the cursor is always complete.
+    -- A thread is cut to the limit, and to the space above the next one. The
+    -- one under the cursor is always complete.
     local following = notes[index + 1]
-    local room = following and not note.active and math.max(1, following.row - start - 1) or #lines
+    local room = #lines
+    if not note.active then
+      room = math.min(room, limit, following and math.max(1, following.row - start - 1) or room)
+    end
     if room < #lines then
       local more = #note.thread.comments > 1 and (" … +" .. #note.thread.comments - 1) or " …"
       local text = lines[room][1]
@@ -269,7 +296,7 @@ end
 
 local function close_margin(win)
   local margin = owned[win]
-  owned[win] = nil
+  owned[win], widths[win] = nil, nil
   if valid(margin) then
     pcall(vim.api.nvim_win_close, margin, true)
   end
@@ -288,8 +315,16 @@ local function open_margin(win, width)
   vim.wo[margin].winfixwidth = true
   vim.wo[margin].wrap = false
   vim.wo[margin].winfixbuf = true
-  owned[win] = margin
+  owned[win], widths[win] = margin, width
   return margin
+end
+
+--- Move the border between a window and its margin; others keep their width.
+local function resize_margin(win, margin, available, width)
+  widths[win] = width
+  vim.wo[margin].winfixwidth = false
+  vim.api.nvim_win_set_width(win, available - width - 1)
+  vim.wo[margin].winfixwidth = true
 end
 
 --- The margin window for a source window, or nil when it does not fit.
@@ -301,13 +336,18 @@ local function margin_for(win, count)
     return hosts[win].window(count, config.width)
   end
   local margin = valid(owned[win]) and owned[win] or nil
-  local width = config.width + 4
   local available = vim.api.nvim_win_get_width(win) + (margin and vim.api.nvim_win_get_width(margin) + 1 or 0)
-  if count == 0 or available - width - 1 < config.min_text_width then
+  local width = count > 0 and width_for(available) or nil
+  if not width then
     close_margin(win)
     return nil
+  elseif not margin then
+    return open_margin(win, width)
+  elseif width ~= widths[win] then
+    -- Only when the room changed, so a width set by hand stays until then.
+    resize_margin(win, margin, available, width)
   end
-  return margin or open_margin(win, width)
+  return margin
 end
 
 --- Where a buffer's comments are currently shown.
@@ -332,7 +372,7 @@ local function draw()
     if not valid(win) then
       close_margin(win)
     elseif not valid(margin) then
-      owned[win] = nil
+      owned[win], widths[win] = nil, nil
     end
   end
   if not M.enabled() then

@@ -43,7 +43,12 @@ local defaults = {
     -- Comments beside the text, level with the lines they are about
     margin = {
       enabled = false,
+      -- Columns for the text of comments: at least `width`, and up to `max_width`
+      -- where the window has room to spare
       width = 34,
+      max_width = 60,
+      -- Lines to show of a thread, unless the cursor is on it (0 means all)
+      max_lines = 4,
       -- The margin is only shown when the text keeps at least this many columns
       min_text_width = 80,
       -- What to show when it does not fit: 'eol' (one shortened line),

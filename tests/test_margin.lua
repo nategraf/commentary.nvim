@@ -201,6 +201,77 @@ T["crowded comments are shortened except the one under the cursor"] = function()
   MiniTest.expect.equality(table.concat(margin_lines(source), " "):gsub("  ┃", ""):gsub("%s+", " "):find(long, 1, true) ~= nil, true)
 end
 
+T["long threads are cut to the limit unless the cursor is on them"] = function()
+  local text = {}
+  for index = 1, 12 do
+    text[index] = "Paragraph " .. index
+  end
+  local lines = {}
+  for index = 1, 30 do
+    lines[index] = "line " .. index
+  end
+  local source = open(lines, { { 2, table.concat(text, "\n") } }, { max_lines = 4 })
+  vim.api.nvim_win_set_cursor(source, { 30, 0 })
+  margin.refresh()
+  vim.wait(60)
+  local shown = margin_lines(source)
+  MiniTest.expect.equality(shown[5], "  ┃ Paragraph 4 …")
+  MiniTest.expect.equality(shown[6], "")
+  vim.api.nvim_win_set_cursor(source, { 2, 0 })
+  margin.refresh()
+  vim.wait(60)
+  MiniTest.expect.equality(margin_lines(source)[13], "  ┃ Paragraph 12")
+  config.get("ui.margin").max_lines = 0
+  vim.api.nvim_win_set_cursor(source, { 30, 0 })
+  margin.refresh()
+  vim.wait(60)
+  MiniTest.expect.equality(margin_lines(source)[13], "  ┃ Paragraph 12")
+end
+
+T["the margin shares spare room with the text, and other windows keep theirs"] = function()
+  vim.o.columns = 119
+  local source = open({ "one" }, { { 1, "A comment" } })
+  local _, side = margin_lines(source)
+  local function widths()
+    vim.api.nvim_exec_autocmds("VimResized", {})
+    vim.wait(60)
+    return { vim.api.nvim_win_get_width(source), vim.api.nvim_win_get_width(side) }
+  end
+  MiniTest.expect.equality(widths(), { 80, 38 })
+  vim.o.columns = 139
+  MiniTest.expect.equality(widths(), { 90, 48 })
+  vim.o.columns = 219
+  MiniTest.expect.equality(widths(), { 154, 64 })
+  vim.o.columns = 139
+  MiniTest.expect.equality(widths(), { 90, 48 })
+
+  vim.o.columns = 219
+  widths()
+  vim.cmd("botright 40vnew")
+  local other = vim.api.nvim_get_current_win()
+  vim.wo[other].winfixwidth = true
+  vim.api.nvim_set_current_win(source)
+  for _, columns in ipairs({ 219, 170, 219 }) do
+    vim.o.columns = columns
+    vim.wait(60)
+    local got = widths()
+    local shared = columns - 41 - 1
+    MiniTest.expect.equality(vim.api.nvim_win_get_width(other), 40)
+    MiniTest.expect.equality(got[1] + got[2], shared)
+    MiniTest.expect.equality(got[2], math.min(34 + math.floor((shared + 1 - 119) / 2), 60) + 4)
+  end
+end
+
+T["a width set by hand stays until the room changes"] = function()
+  local source = open({ "one" }, { { 1, "A comment" } })
+  local _, side = margin_lines(source)
+  vim.wo[side].winfixwidth = false
+  vim.api.nvim_win_set_width(source, 70)
+  margin.refresh()
+  vim.wait(60)
+  MiniTest.expect.equality(vim.api.nvim_win_get_width(source), 70)
+end
+
 T["the margin closes with its window and with its last comment"] = function()
   local source = open({ "one" }, { { 1, "A comment" } })
   local _, win = margin_lines(source)
