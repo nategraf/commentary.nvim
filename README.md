@@ -84,104 +84,98 @@ use {
 
 That's it! Your AI will understand all your feedback perfectly.
 
+In Neovim, `:help commentary.nvim` has the keys, commands and options.
+
 ## 🛠️ Configuration
+
+`:help commentary-options` explains each option.
 
 <details>
 <summary>Click to see default configuration</summary>
 
 ```lua
 require('commentary').setup({
-  -- UI settings
   ui = {
-    -- Comment input window
     input_window = {
-      width = 60,
-      height = 2,
-      max_height = 20,  -- Auto-expand up to this height
-      border = 'rounded',
-      title = ' Add Comment (C-CR to submit) ',
-      title_pos = 'center',
+      width = 80,
+      height = 1,
+      max_height = 20,
+      border = "rounded",
+      title = " Add Comment (C-CR to submit) ",
+      title_pos = "center",
     },
-    -- Preview window
     preview = {
-      split = 'vertical', -- 'vertical', 'horizontal', or 'float'
-      vertical_width = 80,
+      split = "vertical",
+      vertical_width = 100,
       horizontal_height = 20,
       float = {
-        width = 0.8,
+        width = 0.85,
         height = 0.8,
-        border = 'rounded',
-        title = ' Review Preview ',
-        title_pos = 'center',
+        border = "rounded",
+        title = " Review Preview ",
+        title_pos = "center",
       },
     },
-    -- Sign column indicators
     signs = {
       enabled = true,
-      text = '┃',
-      texthl = 'CommentarySign',
+      text = "┃",
+      texthl = "CommentarySign",
+      linehl = "",
+      numhl = "",
     },
-    -- Virtual text indicators
     virtual_text = {
       enabled = true,
-      prefix = ' 󰆉 ',
-      hl = 'CommentaryVirtualText',
+      prefix = " 󰆉 ",
+      hl = "CommentaryVirtualText",
     },
-    -- Comments beside the text, level with the lines they are about
     margin = {
       enabled = false,
       width = 34,
-      min_text_width = 80, -- hide the margin when the text would get narrower
-      narrow = 'eol', -- then show comments at 'eol', 'below' the text, or in a popup at the 'cursor'
+      max_width = 60,
+      max_lines = 4,
+      min_text_width = 80,
+      narrow = "eol",
     },
   },
-  -- Output settings
   output = {
-    date_format = '%Y-%m-%d %H:%M:%S',
-    save_dir = nil, -- nil = current directory
-    format = 'detailed', -- 'detailed' or 'minimal' (flat, for AI)
+    date_format = "%Y-%m-%d %H:%M:%S",
+    save_dir = nil,
+    format = "detailed",
   },
-  -- Comment settings
   comment = {
-    -- Storage configuration
+    anchor = { context_lines = 3 },
     storage = {
-      backend = 'memory', -- 'memory' or 'file'
-      memory = {}, -- No memory-specific settings yet
-      file = {
-        -- Directory for file storage
-        -- Relative paths: resolved from the Git repository of the commented file
-        -- Absolute paths: used as-is
-        dir = '.commentary',
-      },
+      backend = "memory",
+      file = { dir = ".commentary" },
     },
-    auto_copy_on_add = false, -- Automatically copy each new comment to clipboard when added
+    auto_copy_on_add = false,
   },
-  -- Notify through vim.notify when synchronization loads external comments.
-  -- Notification UIs such as fidget.nvim can display these automatically.
   notifications = {
     enabled = true,
     max_preview_length = 80,
   },
   integrations = {
-    picker = 'auto', -- 'auto', 'telescope', 'fzf-lua', or false
-    -- Top-to-bottom thread order: 'activity', 'file', or a comparator function
-    thread_sort = 'activity',
-    delete_threads_key = '<C-g>', -- Delete selected threads with confirmation
+    thread_sort = "activity",
+    delete_threads_key = "<C-g>",
   },
-  -- Keymaps (set to false to disable all keymaps)
   keymaps = {
-    clear = '<leader>rx',
-    add_comment = '<leader>rc',
-    add_file_comment = '<leader>rf',
-    preview = '<leader>rp',
-    save = '<leader>rw',
-copy = '<leader>ry',
-    show_comment = '<leader>rs',
-    list_comments = '<leader>rl',
-    delete_comment = '<leader>rd',
-    edit_comment = '<leader>re',
-    previous_comment = '[r',
-    next_comment = ']r',
+    add_comment = "<leader>rc",
+    add_file_comment = "<leader>rf",
+    show_comment = "<leader>rs",
+    show_comment_left = "<leader>rwh",
+    show_comment_below = "<leader>rwj",
+    show_comment_above = "<leader>rwk",
+    show_comment_right = "<leader>rwl",
+    reply_comment = "<leader>rr",
+    edit_comment = "<leader>re",
+    delete_comment = "<leader>rd",
+    previous_comment = "[r",
+    next_comment = "]r",
+    list_comments = "<leader>rl",
+    preview = "<leader>rp",
+    copy = "<leader>ry",
+    save = "<leader>rw",
+    clear = "<leader>rx",
   },
 })
 ```

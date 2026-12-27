@@ -1,0 +1,625 @@
+*commentary.nvim.txt*   Review comments on code, inside Neovim
+
+                              *commentary* *commentary.nvim* *commentary-nvim*
+Commentary adds review comments to lines, selections and whole files, without
+changing the files. Comments form threads that you, other people and programs
+such as AI assistants can answer. They stay with their code when it moves.
+
+    Quick reference ..................... |commentary-quickref|
+    Setup ............................... |commentary-setup|
+    Writing comments .................... |commentary-write|
+    Reading comments .................... |commentary-read|
+    Comments in the margin .............. |commentary-margin|
+    Finding threads ..................... |commentary-list|
+    The review as one document .......... |commentary-review|
+    When code moves ..................... |commentary-anchors|
+    Where comments are stored ........... |commentary-storage|
+    Commands ............................ |commentary-commands|
+    Options ............................. |commentary-options|
+    Lua functions ....................... |commentary-lua|
+    Events .............................. |commentary-events|
+    Highlight groups .................... |commentary-highlights|
+
+==============================================================================
+QUICK REFERENCE                                          *commentary-quickref*
+
+These are the default keys. |commentary-keymaps| tells how to change them.
+
+  In a file ~
+
+    <Leader>rc              Comment on the line, or on the Visual selection
+    <Leader>rf              Comment on the file as a whole
+    <Leader>rs              Show the thread at the cursor
+    <Leader>rr              Reply to it
+    <Leader>re              Edit a comment in it
+    <Leader>rd              Delete a comment in it, and the later replies
+    ]r  [r                  Go to the next or previous comment
+
+  All comments ~
+
+    <Leader>rl              List all threads
+    <Leader>rp              Preview the review, and edit it
+    <Leader>ry              Copy the review to the clipboard
+    <Leader>rw              Write the review to a file
+    <Leader>rx              Delete all comments (asks first)
+
+  While writing a comment ~
+
+    <C-CR>                  Save and close (Normal and Insert mode)
+    :w  :wq                 Save; save and close
+    q                       Close (Normal mode); asks if there are changes
+
+  While reading a thread ~
+
+    <Leader>rr              Reply to the thread
+    <Leader>re              Edit the comment under the cursor
+    <Leader>rd              Delete the comment under the cursor
+    gf  CTRL-W f            Open the file under the cursor in a split
+    q                       Close
+
+==============================================================================
+SETUP                                                       *commentary-setup*
+
+Commentary needs Neovim 0.10 or later. Nothing is defined until setup() is
+called. With lazy.nvim: >lua
+
+    {
+      "nategraf/commentary.nvim",
+      opts = {
+        ui = { margin = { enabled = true } },
+        comment = { storage = { backend = "file" } },
+      },
+    }
+<
+Without a plugin manager, call it yourself: >lua
+
+    require("commentary").setup({})
+<
+Two options are worth a decision at the start:
+
+- By default, comments are gone when you leave Neovim. To keep them, set
+  |commentary-comment.storage.backend| to "file".
+- By default, a comment shows as one line of text after the code. To read
+  whole threads beside the code, set |commentary-ui.margin.enabled|.
+
+Optional: telescope.nvim or fzf-lua for |commentary-list|, and Git, which
+helps comments to follow their code.
+
+==============================================================================
+WRITING COMMENTS                                            *commentary-write*
+
+<Leader>rc opens a small window for the text, which is Markdown. It grows with
+the text. In Visual mode the comment is about the selected lines. With a
+[count], it includes that many lines before and after the cursor line.
+
+Commenting on a line that has a thread starts another thread. To answer the
+existing one, use <Leader>rr. Where a line has more than one thread or
+comment, the keys ask which one you mean.
+
+:w saves without closing the window. Closing it with changes asks whether to
+save them. <Esc> only leaves Insert mode. If your terminal does not send
+<C-CR>, map another key: see |CommentaryInputEnter|.
+
+If someone else changed the comment while you edited it, your text is not
+saved. The message shows the other version, and the window stays open. Save
+again to replace that version, or close the window to keep it.
+
+                                                             *commentary-file*
+A comment on a whole file has no sign. It is announced on line 1, and the
+usual keys reach it from there. |:CommentaryNextComment| skips it.
+
+==============================================================================
+READING COMMENTS                                             *commentary-read*
+
+Commented lines have a sign. The latest comment of the thread shows after its
+first line, shortened, or in the margin: see |commentary-margin|.
+
+<Leader>rs opens the whole thread in a floating window. To have it in a split,
+which stays open while you work:
+
+    <Leader>rwh             Left
+    <Leader>rwj             Below
+    <Leader>rwk             Above
+    <Leader>rwl             Right
+
+<Leader>rw is also a key by itself, so it waits for 'timeoutlen'.
+
+In the thread, |j| and |k| move by screen lines. The keys for replying,
+editing and deleting act on the comment under the cursor.
+
+==============================================================================
+COMMENTS IN THE MARGIN                                     *commentary-margin*
+
+With `ui.margin.enabled`, threads show in a window to the right of the code,
+level with the lines that they are about.
+
+A thread shows |commentary-ui.margin.max_lines| lines at most, or fewer when
+the next thread is close. "…" marks a shortened one, and "+2" tells that it
+has two replies. Move the cursor to its lines to see all of it.
+
+The margin gets wider, up to |commentary-ui.margin.max_width|, when the code
+has more than |commentary-ui.margin.min_text_width| columns: the code and the
+margin share the extra columns equally. In a window that is too narrow for
+both, comments show as |commentary-ui.margin.narrow| says.
+
+md-mode.nvim centers Markdown text, and gives Commentary the free space beside
+it as the margin.
+
+==============================================================================
+FINDING THREADS                                              *commentary-list*
+
+<Leader>rl lists the threads of all loaded projects, in Telescope, or else in
+fzf-lua, or else in the |quickfix| list. The one with the latest comment is
+selected. `:CommentaryList file` sorts by file and line instead.
+
+    <CR>                    Go to the code and open the thread
+    <Tab>                   Mark a thread (Telescope and fzf-lua)
+    <C-g>                   Delete the marked threads, or the selected one,
+                            with all replies; asks first
+
+In the quickfix list, <CR> goes to the code, and threads cannot be deleted.
+
+==============================================================================
+THE REVIEW AS ONE DOCUMENT                                 *commentary-review*
+
+These work on all comments of one project: the one of the current file, or of
+the current directory when the buffer is not a file.
+
+    <Leader>rp              Open it in a window
+    <Leader>ry              Copy it to the clipboard, to paste it elsewhere
+    <Leader>rw              Write it to a file
+
+                                                          *commentary-preview*
+The preview can be edited, and |:w| applies the changes to the comments. You
+can change text, delete sections, and add a comment below a heading: >
+
+    ## src/main.lua
+
+    ### Line 12
+
+    This can be nil.
+<
+"### File" makes it a comment on the whole file. Changing the line number of
+an existing comment does not move it; use |:CommentaryReattach|. <Leader>q
+closes the preview.
+
+                                                           *commentary-format*
+The format is `output.format`: "detailed" is Markdown with the code and the
+times. "minimal" has one line for each comment, which takes fewer tokens, and
+its preview cannot be edited: >
+
+    src/main.lua:L42: This can be nil.
+    src/main.lua:L100-105: Use a table here.
+    src/main.lua: This comment is about the whole file.
+<
+==============================================================================
+WHEN CODE MOVES                                           *commentary-anchors*
+
+A comment remembers its lines, the lines around them, and the Git commit. So
+it follows code that moves within its file, and files that Git sees as
+renamed.
+
+                                                         *commentary-detached*
+When the code cannot be found with certainty, the thread is detached. It has
+no place in a file then, but |commentary-list| still shows it, marked
+"[detached]", and you can read, answer and delete it there. The preview tells
+the reason. To give it a place again:
+
+- Go to the right line, or select lines, and use |:CommentaryReattach|.
+- Use `:CommentaryReattach!` to search the project for likely places. This
+  needs Telescope.
+- Use |:CommentaryRecover| if the comment was made before the code was
+  committed.
+
+==============================================================================
+WHERE COMMENTS ARE STORED                                 *commentary-storage*
+
+With the default backend "memory", comments last until you leave Neovim.
+
+                                                     *commentary-file-storage*
+With the backend "file", each thread is a Markdown file in `.commentary/`, at
+the root of the Git repository that the commented file is in. Outside of any
+repository, the project of the current directory is used. You may commit the
+directory or ignore it.
+
+Commentary loads the comments for the repositories of all open files and of
+the current directory. With an absolute directory, one place has the comments
+of all projects, and all commands act on all of them.
+
+                                                         *commentary-programs*
+Other programs may add, change and delete these files at any time. Commentary
+shows the changes at once, with a message for new comments, and does not undo
+them. A reply is a section at the end of a thread's file: >
+
+    ### Claude - 2026-01-30 14:30:00
+
+    Done. It returns early now.
+<
+Programs that write often should hold a lock on the directory meanwhile, and
+replace files by renaming. The README has the details of the format.
+
+==============================================================================
+COMMANDS                                                 *commentary-commands*
+
+                                                          *:CommentaryComment*
+:CommentaryComment [{lines}]
+                        Comment on the current line, with {lines} lines before
+                        and after it. For a selection, use the key in Visual
+                        mode.
+
+                                                      *:CommentaryFileComment*
+:CommentaryFileComment  Comment on the file as a whole.
+
+                                                      *:CommentaryShowComment*
+:CommentaryShowComment  Show the thread at the cursor.
+
+                                                            *:CommentaryReply*
+:CommentaryReply        Reply to the thread at the cursor.
+
+                                                      *:CommentaryEditComment*
+:CommentaryEditComment  Edit a comment at the cursor.
+
+                                                    *:CommentaryDeleteComment*
+:CommentaryDeleteComment
+                        Delete a comment at the cursor. The replies that came
+                        after it are deleted too. Asks first.
+
+                                                      *:CommentaryNextComment*
+:CommentaryNextComment  Go to the next comment in the file. The keys take a
+                        [count]. After the last one it starts over.
+
+                                                  *:CommentaryPreviousComment*
+:CommentaryPreviousComment
+                        The same, backwards.
+
+                                                             *:CommentaryList*
+:CommentaryList [{sort}]
+                        List all threads. {sort} is "activity" or "file"; the
+                        default is `integrations.thread_sort`.
+
+                                                          *:CommentaryPreview*
+:CommentaryPreview      Open the review in a window. See |commentary-preview|.
+
+                                                             *:CommentaryCopy*
+:CommentaryCopy         Copy the review to the clipboard (register |quote+|).
+
+                                                             *:CommentarySave*
+:CommentarySave [{file}]
+                        Write the review to {file}. Without {file}, ask for
+                        it.
+
+                                                            *:CommentaryClear*
+:CommentaryClear        Delete all comments of the project. Asks first.
+
+                                                         *:CommentaryReattach*
+:[range]CommentaryReattach
+                        Choose a thread, and attach it to the current line or
+                        to [range]. Its text and replies stay as they are. In
+                        a file of another repository, the thread moves there.
+
+:CommentaryReattach!    Search the project for places where a thread may
+                        belong, and choose one. In a thread window this is
+                        about that thread; elsewhere it asks which one. The
+                        search stops after 8 seconds and may miss places.
+
+                                                          *:CommentaryRecover*
+:CommentaryRecover      Look in recent Git history for the version of the file
+                        that detached comments were made on. This changes no
+                        files. Repeat it after restarting Neovim if needed.
+
+==============================================================================
+OPTIONS                                                   *commentary-options*
+
+Pass only what you want to change to |commentary.setup()|. These are all
+options with their defaults: >lua
+
+    require("commentary").setup({
+      ui = {
+        input_window = {
+          width = 80,
+          height = 1,
+          max_height = 20,
+          border = "rounded",
+          title = " Add Comment (C-CR to submit) ",
+          title_pos = "center",
+        },
+        preview = {
+          split = "vertical",
+          vertical_width = 100,
+          horizontal_height = 20,
+          float = {
+            width = 0.85,
+            height = 0.8,
+            border = "rounded",
+            title = " Review Preview ",
+            title_pos = "center",
+          },
+        },
+        signs = {
+          enabled = true,
+          text = "┃",
+          texthl = "CommentarySign",
+          linehl = "",
+          numhl = "",
+        },
+        virtual_text = {
+          enabled = true,
+          prefix = " 󰆉 ",
+          hl = "CommentaryVirtualText",
+        },
+        margin = {
+          enabled = false,
+          width = 34,
+          max_width = 60,
+          max_lines = 4,
+          min_text_width = 80,
+          narrow = "eol",
+        },
+      },
+      output = {
+        date_format = "%Y-%m-%d %H:%M:%S",
+        save_dir = nil,
+        format = "detailed",
+      },
+      comment = {
+        anchor = { context_lines = 3 },
+        storage = {
+          backend = "memory",
+          file = { dir = ".commentary" },
+        },
+        auto_copy_on_add = false,
+      },
+      notifications = {
+        enabled = true,
+        max_preview_length = 80,
+      },
+      integrations = {
+        thread_sort = "activity",
+        delete_threads_key = "<C-g>",
+      },
+      keymaps = {
+        add_comment = "<leader>rc",
+        add_file_comment = "<leader>rf",
+        show_comment = "<leader>rs",
+        show_comment_left = "<leader>rwh",
+        show_comment_below = "<leader>rwj",
+        show_comment_above = "<leader>rwk",
+        show_comment_right = "<leader>rwl",
+        reply_comment = "<leader>rr",
+        edit_comment = "<leader>re",
+        delete_comment = "<leader>rd",
+        previous_comment = "[r",
+        next_comment = "]r",
+        list_comments = "<leader>rl",
+        preview = "<leader>rp",
+        copy = "<leader>ry",
+        save = "<leader>rw",
+        clear = "<leader>rx",
+      },
+    })
+<
+  Input window ~
+
+ui.input_window                                   *commentary-ui.input_window*
+        `height` is the height for a new comment. The window grows with the
+        text up to `max_height`. For `border`, see |nvim_open_win()|. `title`
+        is only used for comments on lines.
+
+  Preview ~
+
+ui.preview.split                                 *commentary-ui.preview.split*
+        "vertical", "horizontal" or "float". The sizes for the first two are
+        columns and lines; for "float" they are parts of the screen.
+
+  Signs and text after the line ~
+
+ui.signs                                                 *commentary-ui.signs*
+        The sign on commented lines. `linehl` and `numhl` are highlight groups
+        for the whole line and for its number; empty means none.
+
+ui.virtual_text                                   *commentary-ui.virtual_text*
+        The text after a commented line. `enabled` has no effect while the
+        margin is enabled; then `ui.margin.narrow` decides.
+
+  Margin ~
+
+See |commentary-margin| for how it works.
+
+ui.margin.enabled                               *commentary-ui.margin.enabled*
+        Show threads beside the code.
+
+ui.margin.width                                   *commentary-ui.margin.width*
+        The fewest columns for the text of comments.
+
+ui.margin.max_width                           *commentary-ui.margin.max_width*
+        The most columns for the text of comments. With the same value as
+        `width`, or a smaller one, the margin always has the same width.
+
+ui.margin.max_lines                           *commentary-ui.margin.max_lines*
+        The most lines to show of a thread that the cursor is not on. 0 shows
+        as much as fits above the next thread.
+
+ui.margin.min_text_width                 *commentary-ui.margin.min_text_width*
+        The columns that the window always keeps for the code, including the
+        sign and number columns. Without room for that and the margin, there
+        is no margin.
+
+ui.margin.narrow                                 *commentary-ui.margin.narrow*
+        What to do then:
+            "eol"       One line after the code, shortened to fit.
+            "below"     Whole threads below the code. This adds lines.
+            "cursor"    A floating window with the thread at the cursor.
+
+  Output ~
+
+output.date_format                             *commentary-output.date_format*
+        How dates show, as for |strftime()|. Stored comments do not use it.
+
+output.save_dir                                   *commentary-output.save_dir*
+        The directory that |:CommentarySave| suggests. The default is the
+        current directory.
+
+output.format                                       *commentary-output.format*
+        "detailed" or "minimal". See |commentary-format|.
+
+  Comments ~
+
+comment.anchor.context_lines         *commentary-comment.anchor.context_lines*
+        How many lines before and after the code a new comment remembers, to
+        find its place again.
+
+comment.storage.backend                   *commentary-comment.storage.backend*
+        "memory" or "file". See |commentary-storage|.
+
+comment.storage.file.dir                 *commentary-comment.storage.file.dir*
+        The directory for the backend "file". A relative one is in the
+        repository of the commented file.
+
+comment.auto_copy_on_add                 *commentary-comment.auto_copy_on_add*
+        Copy each new comment to the clipboard.
+
+  Notifications ~
+
+notifications.enabled                       *commentary-notifications.enabled*
+        Show a message when another program adds comments.
+
+notifications.max_preview_length *commentary-notifications.max_preview_length*
+        The most characters of the comment to show in it.
+
+  List ~
+
+integrations.thread_sort                 *commentary-integrations.thread_sort*
+        "activity" (latest comment last), "file" (by file and line), or a
+        function that gets two threads and returns true if the first goes
+        above the second. A thread has `id`, `data` and `activity`, the time
+        of its latest comment.
+
+integrations.delete_threads_key   *commentary-integrations.delete_threads_key*
+        The key that deletes threads in the list.
+
+  Keys ~
+
+keymaps                                                   *commentary-keymaps*
+        A key for each action, or false for none. For example: >lua
+
+            keymaps = {
+              add_comment = "<Leader>cc",
+              clear = false,
+            }
+<
+        `keymaps = false` defines none at all, so that you can map the
+        |commentary-lua| functions yourself. In a thread window,
+        `reply_comment`, `edit_comment` and `delete_comment` act on the
+        comment at the cursor.
+
+==============================================================================
+LUA FUNCTIONS                                                 *commentary-lua*
+
+These are functions of `require("commentary")`. Except for setup(), each does
+the same as the command.
+
+setup({options})                                          *commentary.setup()*
+        See |commentary-options|.
+
+add_comment({lines})                                *commentary.add_comment()*
+        |:CommentaryComment|. In Visual mode, comment on the selection.
+
+add_file_comment()                             *commentary.add_file_comment()*
+        |:CommentaryFileComment|
+
+show_comment_at_cursor({split})          *commentary.show_comment_at_cursor()*
+        |:CommentaryShowComment|. {split} is "left", "below", "above" or
+        "right"; without it the window floats.
+
+reply_to_comment_at_cursor()         *commentary.reply_to_comment_at_cursor()*
+        |:CommentaryReply|
+
+edit_comment_at_cursor()                 *commentary.edit_comment_at_cursor()*
+        |:CommentaryEditComment|
+
+delete_comment_at_cursor()             *commentary.delete_comment_at_cursor()*
+        |:CommentaryDeleteComment|
+
+next_comment()                                     *commentary.next_comment()*
+        |:CommentaryNextComment|
+
+previous_comment()                             *commentary.previous_comment()*
+        |:CommentaryPreviousComment|
+
+list_comments({sort})                             *commentary.list_comments()*
+        |:CommentaryList|. {sort} can also be a function, as for
+        |commentary-integrations.thread_sort|.
+
+preview()                                               *commentary.preview()*
+        |:CommentaryPreview|
+
+copy()                                                     *commentary.copy()*
+        |:CommentaryCopy|
+
+save({file})                                               *commentary.save()*
+        |:CommentarySave|
+
+clear()                                                   *commentary.clear()*
+        |:CommentaryClear|
+
+                                     *commentary.get_input_buffer_functions()*
+get_input_buffer_functions({buf})
+        The functions `submit` (save and close), `save` and `cancel` for the
+        window where you write a comment, for use in |CommentaryInputEnter|.
+
+==============================================================================
+EVENTS                                                     *commentary-events*
+
+These are |User| autocommands. The callback finds the fields in `ev.data`.
+
+CommentaryInputEnter                                    *CommentaryInputEnter*
+        The window for writing a comment opened. Fields: `buf`, `win`. For
+        example, to save with CTRL-S: >lua
+
+            vim.api.nvim_create_autocmd("User", {
+              pattern = "CommentaryInputEnter",
+              callback = function(ev)
+                local input = require("commentary")
+                  .get_input_buffer_functions(ev.data.buf)
+                vim.keymap.set({ "n", "i" }, "<C-s>", input.submit,
+                  { buffer = ev.data.buf })
+              end,
+            })
+<
+CommentaryCommentsEnter                              *CommentaryCommentsEnter*
+        A thread is about to be shown. Fields: `buf`. Its window does not
+        exist yet.
+
+CommentaryPreviewEnter                                *CommentaryPreviewEnter*
+        The preview opened. Fields: `buf`.
+
+CommentaryCommentsChanged                          *CommentaryCommentsChanged*
+        Comments were added, changed or removed, here or by another program.
+        Fields:
+            `source`    "editor" for changes made here, or else "storage"
+            `added`     The new comments
+            `removed`   The comments that are gone
+            `updated`   The changed ones, each with a `before` and an `after`
+
+The names of these buffers start with "commentary://".
+
+==============================================================================
+HIGHLIGHT GROUPS                                       *commentary-highlights*
+
+    Group                       Default             Used for ~
+    *hl-CommentarySign*           Comment             The sign
+    *hl-CommentaryVirtualText*    Comment             The text after a line
+    *hl-CommentaryFloat*          Normal              Floating windows
+    *hl-CommentaryFloatBorder*    As FloatBorder      Their borders
+    *hl-CommentaryMargin*         Normal              Comments in the margin
+    *hl-CommentaryMarginMeta*     Comment             Their authors and times
+    *hl-CommentaryMarginBar*      Comment             The bar beside them
+    *hl-CommentaryMarginActive*   WarningMsg          The bar at the cursor
+    *hl-CommentaryThreadCount*    Telescope's group   The number of comments
+                                for comments        in the list
+
+To change one, define it after your color scheme is loaded: >lua
+
+    vim.api.nvim_set_hl(0, "CommentarySign", { link = "DiagnosticInfo" })
+<
+ vim:tw=78:ts=8:noet:ft=help:norl:
