@@ -11,7 +11,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Comments on a file as a whole, with `:CommentaryFileComment` or `<leader>rf`. They have threads like others, follow the file through renames, and are reached with the usual keys from line 1.
 - Replies have IDs that are stored with them, so a reply stays the same one when others are added, moved, or deleted in the file. Older review files get IDs when their thread is next changed. Older versions of the plugin show the hidden line with the ID as part of the text, and keep it.
 - `:help commentary.nvim`: a help file, with tags for every command, option, function and event.
-- `ui.margin.max_lines` limits how many lines of a thread the margin shows, 4 by default. The thread under the cursor is complete.
+- `ui.margin.max_lines` limits how many lines of a thread the margin shows, 4 by default.
 - `ui.margin.max_width`: where the text has more than `ui.margin.text_width` (100) columns, the margin takes half of the others, up to 60 columns of text.
 - `ui.margin` shows whole threads beside the text, level with the lines they are about. In narrow windows they shrink to one line at the end of the text; `narrow` can instead put them below the text or in a popup for the current line.
 
@@ -25,6 +25,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Large unsaved buffers are only sent to the background worker if there are comments on them.
 
 ### Fixed
+- Replying, editing and deleting work in a thread window that was moved with `CTRL-W T`, and so do saving and closing in an input window.
+- `CTRL-O` in a floating window of Commentary no longer shows the code there. The window has no older jumps, and other files do not open in it.
+- The margin is made of notes that cannot get the focus, not of a window. `CTRL-W w` passes over it, code keeps its width, and nothing moves when the cursor reaches a comment.
 - Comments keep `---` lines, `###` headings, and blank lines, and commented code can contain code fences. Unknown fields in the frontmatter of a review file are kept.
 - Saving a preview in the `minimal` format no longer deletes all comments; it cannot be edited.
 - Times in review files are written in one format whatever `output.date_format` is, so that they can be read again.

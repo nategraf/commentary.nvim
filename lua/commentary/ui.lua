@@ -78,12 +78,54 @@ end
 
 M._set_float_colors = set_float_colors
 
+--- Leave the windows of this plugin, before a file is opened in the current one.
+function M.leave_own_window()
+  if not vim.wo.winfixbuf then
+    return
+  end
+  if vim.api.nvim_buf_get_name(0):find("^commentary://comments/") then
+    vim.api.nvim_win_close(0, true)
+  end
+  if vim.wo.winfixbuf then
+    for _, win in ipairs(vim.api.nvim_tabpage_list_wins(0)) do
+      if vim.api.nvim_win_get_config(win).relative == "" and not vim.wo[win].winfixbuf then
+        vim.api.nvim_set_current_win(win)
+        return
+      end
+    end
+  end
+end
+
+--- The window that shows a buffer now. CTRL-W T and the like move it to a new one.
+local function window_of(buf)
+  if vim.api.nvim_get_current_buf() == buf then
+    return vim.api.nvim_get_current_win()
+  end
+  return vim.fn.win_findbuf(buf)[1]
+end
+
+--- Close the window that shows a buffer, which may be the last one.
+local function close_window(buf)
+  local win = window_of(buf)
+  if win and not pcall(vim.api.nvim_win_close, win, true) then
+    vim.api.nvim_win_call(win, function() vim.cmd("enew") end)
+  end
+end
+
+--- Keep a window of the plugin for its own text. A new window has the jumps of the
+--- one it came from, so CTRL-O would show the code in it.
+local function dedicate(win)
+  vim.api.nvim_win_call(win, function() vim.cmd("clearjumps") end)
+  vim.wo[win].winfixbuf = vim.api.nvim_win_get_config(win).relative ~= ""
+end
+
 local function border_rows(border)
   return (border == nil or border == "none" or border == "") and 0 or 2
 end
 
-local function setup_file_navigation(buf, comment_win)
+local function setup_file_navigation(buf)
   local function open_file_in_split()
+    local comment_win = vim.api.nvim_get_current_win()
     local opened, err = pcall(vim.cmd, "wincmd f")
     if not opened then
       vim.notify(tostring(err), vim.log.levels.ERROR)
@@ -131,7 +173,7 @@ local function configured_key(action)
   end
 end
 
-local function setup_comment_actions(buf, win, comment_by_line)
+local function setup_comment_actions(buf, comment_by_line)
   vim.b[buf].commentary_comments = vim.tbl_map(function(comment)
     return { id = comment.id, root = comment.root }
   end, comment_by_line)
@@ -155,18 +197,14 @@ local function setup_comment_actions(buf, win, comment_by_line)
     if key then
       local method = action_config.method
       vim.keymap.set("n", key, function()
-        if not vim.api.nvim_win_is_valid(win) then
-          return
-        end
-
-        local row = vim.api.nvim_win_get_cursor(win)[1]
+        local row = vim.api.nvim_win_get_cursor(0)[1]
         local comment = comment_by_line[row]
         if not comment then
           vim.notify("No review comment under cursor", vim.log.levels.WARN)
           return
         end
 
-        vim.api.nvim_win_close(win, true)
+        close_window(buf)
         require("commentary")[method](comment)
       end, {
         buffer = buf,
@@ -444,10 +482,10 @@ function M.show_comment_input(callback, context, title, initial_text)
       notify_cancelled()
       vim.api.nvim_buf_set_option(buf, "modified", false)
       close_handled = true
-      vim.api.nvim_win_close(win, true)
+      close_window(buf)
     elseif save_text() then
       close_handled = true
-      vim.api.nvim_win_close(win, true)
+      close_window(buf)
     end
   end
 
@@ -457,7 +495,7 @@ function M.show_comment_input(callback, context, title, initial_text)
       vim.cmd("stopinsert")
     end
     if request_close() then
-      vim.api.nvim_win_close(win, true)
+      close_window(buf)
     end
   end
 
@@ -496,7 +534,8 @@ function M.show_comment_input(callback, context, title, initial_text)
       end
     end,
   })
-  setup_file_navigation(buf, win)
+  setup_file_navigation(buf)
+  dedicate(win)
 
   -- Function to adjust window height based on content
   local function adjust_window_height()
@@ -662,6 +701,7 @@ function M.show_preview(content, format, root, headers)
     set_float_colors(win)
   end
 
+  dedicate(vim.api.nvim_get_current_win())
   -- Set buffer content and options
   vim.api.nvim_buf_set_lines(buf, 0, -1, false, vim.split(content, "\n"))
   vim.api.nvim_buf_set_option(buf, "filetype", "markdown")
@@ -824,8 +864,9 @@ function M.show_comment_list(comments, opts)
   vim.api.nvim_win_set_option(win, "wrap", true)
   vim.api.nvim_win_set_option(win, "linebreak", true)
   enable_wrapped_navigation(buf)
-  setup_comment_actions(buf, win, comment_by_line)
-  setup_file_navigation(buf, win)
+  setup_comment_actions(buf, comment_by_line)
+  setup_file_navigation(buf)
+  dedicate(win)
 
   -- Setup keymaps
   vim.api.nvim_buf_set_keymap(buf, "n", "<leader>q", "<cmd>close<CR>", {

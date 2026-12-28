@@ -47,11 +47,11 @@ local defaults = {
       -- where the window has room to spare
       width = 34,
       max_width = 60,
-      -- Columns for the text before the margin gets any wider
+      -- Columns to leave for the text before the margin gets any wider
       text_width = 100,
-      -- Lines to show of a thread, unless the cursor is on it (0 means all)
+      -- Lines to show of a thread (0 means all)
       max_lines = 4,
-      -- The margin is only shown when the text keeps at least this many columns
+      -- The margin is only shown when it leaves at least this many columns
       min_text_width = 80,
       -- What to show when it does not fit: 'eol' (one shortened line),
       -- 'below' (whole threads under the text, which adds lines), or 'cursor'

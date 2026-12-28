@@ -1,7 +1,8 @@
 --- Comments shown beside the text, level with the lines they are about.
 ---
---- The margin is a narrow window to the right of the source window. When the
---- source window is too narrow to give up that space, comments fall back to
+--- Each thread is a note: a small floating window over the right side of the
+--- source window that cannot get the focus. Notes never cover code. When the
+--- source window is too narrow for a margin, comments fall back to
 --- `ui.margin.narrow`: "eol", "below", or "cursor".
 local M = {}
 
@@ -9,14 +10,13 @@ local ns_margin = vim.api.nvim_create_namespace("CommentaryMargin")
 local ns_below = vim.api.nvim_create_namespace("CommentaryMarginBelow")
 
 ---@class CommentaryMarginHost
----@field window fun(threads: integer, width: integer): integer? Margin window, or nil when there is no room.
---- The host clears a window it takes back.
+---@field area fun(threads: integer, width: integer): integer?, integer? First column of the free space to the
+--- right of the text (0-based, in the window) and its width, or nil when there is no room for `width` columns of text
 ---@field below (fun(line: integer): integer, string?)? Line to put a "below" comment under, and a label for it
 ---@field indent (fun(): integer, integer)? Text indent and text width for "below" comments
 
 local hosts = {} ---@type table<integer, CommentaryMarginHost>
-local owned = {} ---@type table<integer, integer> source window -> margin window
-local widths = {} ---@type table<integer, integer> source window -> width given to its margin
+local notes = {} ---@type table<integer, { win: integer, buf: integer, config: table }[]> by source window
 local snapshot = {} ---@type table<integer, table[]> buffer -> comments
 local float, pending
 
@@ -28,21 +28,21 @@ function M.enabled()
   return options().enabled == true
 end
 
---- The bar and the blank columns beside the text of a comment.
-local frame = 4
+--- The bar of a note, with a blank on either side.
+local frame = 3
 
 --- The most columns the text of a comment may take.
 local function widest()
   return math.max(options().width, options().max_width or 0)
 end
 
---- Columns for a margin window, when `available` is shared with the text and the
---- separator. What is left after `text_width` columns for the text is halved.
+--- Columns for the margin of a window. What is left after `text_width` columns for
+--- the text is halved.
 ---@param available integer
 ---@return integer? width Nil when it does not fit
 local function width_for(available)
   local config = options()
-  local text = available - 1 - config.width - frame
+  local text = available - config.width - frame
   if text < config.min_text_width then
     return nil
   end
@@ -159,63 +159,175 @@ local function is_active(win, thread)
   return utils.last_line_at(win, cursor) >= thread.first and cursor <= thread.last
 end
 
-local function draw_margin(win, margin, threads)
-  local height = vim.api.nvim_win_get_height(margin)
-  local width = math.min(vim.api.nvim_win_get_width(margin) - frame, widest())
+--- The rows of a window where code reaches a column, by row.
+local function rows_reaching(win, col)
+  local info = vim.fn.getwininfo(win)[1]
+  local buf = vim.api.nvim_win_get_buf(win)
+  local utils = require("commentary.utils")
+  local height = info.height - info.winbar
+  local taken = {}
+  -- The line after the last complete one may show in part.
+  local last = math.min(info.botline + 1, vim.api.nvim_buf_line_count(buf))
+  vim.api.nvim_win_call(win, function()
+    local leftcol = vim.fn.winsaveview().leftcol
+    for line = info.topline, last do
+      local text = vim.fn.getline(line)
+      local width = vim.fn.strdisplaywidth(text)
+      if info.textoff + width - leftcol > col and vim.fn.foldclosed(line) == -1 and not utils.is_line_hidden(win, line) then
+        local function row_of(column)
+          local row = vim.fn.screenpos(win, line, column).row
+          return row > 0 and row - info.winrow - info.winbar + 1 or nil
+        end
+        if not vim.wo[win].wrap then
+          taken[window_row(win, line) or 0] = true
+        else
+          local first, finish = row_of(1), row_of(math.max(1, #text))
+          if first or finish then
+            local position = vim.fn.screenpos(win, line, math.max(1, #text))
+            for row = first or 1, finish and finish - 1 or height do
+              taken[row] = true
+            end
+            if finish and position.endcol - info.wincol + 1 > col then
+              taken[finish] = true
+            end
+          end
+        end
+      end
+    end
+  end)
+  return taken
+end
+
+--- Cut lines to `room`, and mark that there is more.
+local function shorten(lines, room, replies, width)
+  local more = replies > 0 and (" … +" .. replies) or " …"
+  local text = lines[room][1]
+  while text ~= "" and vim.fn.strdisplaywidth(text .. more) > width do
+    -- Drop whole words where possible.
+    text = text:match("^(.*%S)%s+%S*$") or vim.fn.strcharpart(text, 0, vim.fn.strchars(text) - 1)
+  end
+  local group = lines[room][2]
+  lines = vim.list_slice(lines, 1, room)
+  lines[room] = { text .. more, group }
+  return lines
+end
+
+--- How far below its line a note may start to get past long lines.
+local furthest = 3
+
+--- Where the notes of a window go.
+---@return { row: integer, lines: table[], active: boolean }[] placed Rows are 1-based
+---@return table[] left_out Threads whose line is on the screen, but without room beside it
+local function place(win, threads, col, width)
+  local info = vim.fn.getwininfo(win)[1]
+  local height = info.height - info.winbar
   local limit = options().max_lines or 0
-  limit = limit > 0 and limit or math.huge
-  local notes = {}
+  local taken = hosts[win] and {} or rows_reaching(win, col)
+  local visible = {}
   for _, thread in ipairs(threads) do
     local row = window_row(win, thread.first)
     if row then
-      table.insert(notes, { row = row, thread = thread, active = is_active(win, thread) })
+      table.insert(visible, { row = row, thread = thread })
     end
   end
-
-  local rows, marks, free = {}, {}, 1
-  for row = 1, height do
-    rows[row] = ""
-  end
-  for index, note in ipairs(notes) do
+  local placed, left_out, free = {}, {}, 1
+  for index, note in ipairs(visible) do
     local start = math.max(note.row, free)
-    local lines = thread_lines(note.thread, width)
-    -- A thread is cut to the limit, and to the space above the next one. The
-    -- one under the cursor is always complete.
-    local following = notes[index + 1]
-    local room = #lines
-    if not note.active then
-      room = math.min(room, limit, following and math.max(1, following.row - start - 1) or room)
+    local furthest_start = start + furthest
+    while taken[start] and start < furthest_start do
+      start = start + 1
     end
-    if room < #lines then
-      local more = #note.thread.comments > 1 and (" … +" .. #note.thread.comments - 1) or " …"
-      local text = lines[room][1]
-      while vim.fn.strdisplaywidth(text .. more) > width do
-        -- Drop whole words where possible.
-        local shorter = text:match("^(.*%S)%s+%S*$")
-        text = shorter or vim.fn.strcharpart(text, 0, vim.fn.strchars(text) - 1)
+    if taken[start] or start > height then
+      table.insert(left_out, note.thread)
+    else
+      local lines = thread_lines(note.thread, width)
+      local following = visible[index + 1]
+      local room = math.min(#lines, limit > 0 and limit or #lines, height - start + 1)
+      if following then
+        room = math.min(room, math.max(1, following.row - start - 1))
       end
-      lines = vim.list_slice(lines, 1, room)
-      lines[room] = { text .. more, lines[room][2] }
-    end
-    for offset, line in ipairs(lines) do
-      local row = start + offset - 1
-      if row <= height then
-        rows[row] = "  ┃ " .. line[1]
-        table.insert(marks, { row - 1, 2, 2 + #"┃", note.active and "CommentaryMarginActive" or "CommentaryMarginBar" })
-        table.insert(marks, { row - 1, 3 + #"┃", #rows[row], line[2] })
+      for row = start + 1, start + room - 1 do
+        if taken[row] then
+          room = row - start
+          break
+        end
       end
+      local cut = room < #lines
+      if cut then
+        lines = shorten(lines, room, #note.thread.comments - 1, width)
+      end
+      table.insert(placed, { row = start, lines = lines, active = is_active(win, note.thread) })
+      free = start + room + (cut and 0 or 1)
     end
-    free = start + #lines + (room < #lines and 0 or 1)
   end
+  return placed, left_out
+end
 
-  local buf = vim.api.nvim_win_get_buf(margin)
-  if not vim.deep_equal(vim.api.nvim_buf_get_lines(buf, 0, -1, false), rows) then
-    vim.api.nvim_buf_set_lines(buf, 0, -1, false, rows)
+local function close_notes(win, from)
+  local list = notes[win] or {}
+  for index = #list, from or 1, -1 do
+    if valid(list[index].win) then
+      pcall(vim.api.nvim_win_close, list[index].win, true)
+    end
+    list[index] = nil
+  end
+  if #list == 0 then
+    notes[win] = nil
+  end
+end
+
+--- Show a note in a floating window, or change the one that is there.
+local function show_note(win, index, note, col)
+  local text, width = {}, 1
+  for row, line in ipairs(note.lines) do
+    text[row] = "┃ " .. line[1]
+    width = math.max(width, vim.fn.strdisplaywidth(text[row]))
+  end
+  local place_at = {
+    relative = "win",
+    win = win,
+    row = note.row - 1,
+    col = col,
+    width = width,
+    height = #text,
+    focusable = false,
+    zindex = 20, -- Below the windows of other plugins.
+  }
+  notes[win] = notes[win] or {}
+  local shown = notes[win][index]
+  if not shown or not valid(shown.win) then
+    local buf = vim.api.nvim_create_buf(false, true)
+    vim.bo[buf].bufhidden = "wipe"
+    shown = { buf = buf, config = place_at }
+    shown.win = vim.api.nvim_open_win(buf, false, vim.tbl_extend("force", place_at, { style = "minimal", noautocmd = true }))
+    vim.wo[shown.win].wrap = false
+    vim.wo[shown.win].winhighlight = "NormalFloat:CommentaryMargin"
+    notes[win][index] = shown
+  elseif not vim.deep_equal(shown.config, place_at) then
+    vim.api.nvim_win_set_config(shown.win, place_at)
+    shown.config = place_at
+  end
+  local buf = shown.buf
+  if not vim.deep_equal(vim.api.nvim_buf_get_lines(buf, 0, -1, false), text) then
+    vim.api.nvim_buf_set_lines(buf, 0, -1, false, text)
   end
   vim.api.nvim_buf_clear_namespace(buf, ns_margin, 0, -1)
-  for _, mark in ipairs(marks) do
-    vim.api.nvim_buf_set_extmark(buf, ns_margin, mark[1], mark[2], { end_col = mark[3], hl_group = mark[4] })
+  local bar = note.active and "CommentaryMarginActive" or "CommentaryMarginBar"
+  for row, line in ipairs(note.lines) do
+    vim.api.nvim_buf_set_extmark(buf, ns_margin, row - 1, 0, { end_col = #"┃", hl_group = bar })
+    vim.api.nvim_buf_set_extmark(buf, ns_margin, row - 1, #"┃ ", { end_col = #text[row], hl_group = line[2] })
   end
+end
+
+--- Draw the threads of a window into its margin.
+---@return table[] left_out
+local function draw_margin(win, threads, col, width)
+  local placed, left_out = place(win, threads, col, math.min(width - frame, widest()))
+  for index, note in ipairs(placed) do
+    show_note(win, index, note, col + 1)
+  end
+  close_notes(win, #placed + 1)
+  return left_out
 end
 
 local function draw_below(win, threads)
@@ -295,91 +407,36 @@ local function draw_float(win, threads)
   require("commentary.ui")._set_float_colors(float)
 end
 
-local function close_margin(win)
-  local margin = owned[win]
-  owned[win], widths[win] = nil, nil
-  if valid(margin) then
-    pcall(vim.api.nvim_win_close, margin, true)
-  end
-end
-
-local function open_margin(win, width)
-  local buf = vim.api.nvim_create_buf(false, true)
-  vim.bo[buf].bufhidden = "wipe"
-  local margin = vim.api.nvim_open_win(buf, false, {
-    split = "right",
-    win = win,
-    width = width,
-    style = "minimal",
-    noautocmd = true,
-  })
-  vim.wo[margin].winfixwidth = true
-  vim.wo[margin].wrap = false
-  vim.wo[margin].winfixbuf = true
-  owned[win], widths[win] = margin, width
-  return margin
-end
-
---- Move the border between a window and its margin; others keep their width.
-local function resize_margin(win, margin, available, width)
-  widths[win] = width
-  vim.wo[margin].winfixwidth = false
-  vim.api.nvim_win_set_width(win, available - width - 1)
-  vim.wo[margin].winfixwidth = true
-end
-
---- The margin window for a source window, or nil when it does not fit.
-local function margin_for(win, count)
-  local config = options()
-  if hosts[win] then
-    -- The host may have come after a margin was opened here, which takes its room.
-    close_margin(win)
-    return hosts[win].window(count, config.width)
-  end
-  local margin = valid(owned[win]) and owned[win] or nil
-  local available = vim.api.nvim_win_get_width(win) + (margin and vim.api.nvim_win_get_width(margin) + 1 or 0)
-  local width = count > 0 and width_for(available) or nil
-  if not width then
-    close_margin(win)
+--- The free columns to the right of the text, or nil when there is no room.
+---@return integer? col
+---@return integer? width
+local function margin_of(win, count)
+  if count == 0 then
     return nil
-  elseif not margin then
-    return open_margin(win, width)
-  elseif width ~= widths[win] then
-    -- Only when the room changed, so a width set by hand stays until then.
-    resize_margin(win, margin, available, width)
+  elseif hosts[win] then
+    return hosts[win].area(count, options().width)
   end
-  return margin
-end
-
---- Where a buffer's comments are currently shown.
----@param bufnr integer
----@return string? mode "margin", "below", "eol", or "cursor"; nil when margins are disabled
-function M.mode(bufnr)
-  if not M.enabled() then
-    return nil
+  local available = vim.api.nvim_win_get_width(win)
+  local width = width_for(available)
+  if width then
+    return available - width, width
   end
-  local win = vim.fn.bufwinid(bufnr)
-  if win == -1 then
-    return "eol"
-  end
-  local margin = hosts[win] and hosts[win].window(#threads_of(snapshot[bufnr]), options().width) or owned[win]
-  return valid(margin) and "margin" or options().narrow
 end
 
 local function draw()
   pending = false
   close_float()
-  for win, margin in pairs(owned) do
+  for win in pairs(notes) do
+    if not valid(win) or not M.enabled() then
+      close_notes(win)
+    end
+  end
+  for win in pairs(hosts) do
     if not valid(win) then
-      close_margin(win)
-    elseif not valid(margin) then
-      owned[win], widths[win] = nil, nil
+      hosts[win] = nil
     end
   end
   if not M.enabled() then
-    for win in pairs(owned) do
-      close_margin(win)
-    end
     return
   end
   -- Lines may have moved since the last sync. Follow the text, and leave it to
@@ -397,19 +454,28 @@ local function draw()
     local buf = valid(win) and vim.api.nvim_win_get_buf(win)
     if buf and vim.bo[buf].buftype == "" and vim.api.nvim_win_get_config(win).relative == "" then
       local threads = threads_of(snapshot[buf])
-      local margin = margin_for(win, #threads)
-      if margin then
-        draw_margin(win, margin, threads)
-      elseif win == vim.fn.bufwinid(buf) then
-        if options().narrow == "below" then
-          draw_below(win, threads)
-        elseif options().narrow == "cursor" then
-          draw_float(win, threads)
+      local col, width = margin_of(win, #threads)
+      local at_end = snapshot[buf] or {}
+      if col then
+        at_end = {}
+        for _, thread in ipairs(draw_margin(win, threads, col, width)) do
+          vim.list_extend(at_end, thread.comments)
+        end
+      else
+        close_notes(win)
+        if win == vim.fn.bufwinid(buf) then
+          if options().narrow == "below" then
+            draw_below(win, threads)
+          elseif options().narrow == "cursor" then
+            draw_float(win, threads)
+          end
         end
       end
       local comment = require("commentary.comment")
-      comment.update_virtual_text(buf, snapshot[buf] or {}, not margin and options().narrow == "eol", win)
+      comment.update_virtual_text(buf, at_end, options().narrow == "eol", win)
       comment.update_signs(buf, snapshot[buf] or {}, win)
+    elseif buf and notes[win] then
+      close_notes(win)
     end
   end
 end
@@ -446,12 +512,6 @@ function M.setup()
     },
     { group = group, callback = function() M.refresh() end, desc = "Redraw margin comments" }
   )
-  -- Without this, :q on the source window would leave its margin behind.
-  vim.api.nvim_create_autocmd("QuitPre", {
-    group = group,
-    callback = function() close_margin(vim.api.nvim_get_current_win()) end,
-    desc = "Close the margin together with its window",
-  })
   M.refresh()
 end
 

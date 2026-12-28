@@ -124,18 +124,27 @@ which stays open while you work:
 
 <Leader>rw is also a key by itself, so it waits for 'timeoutlen'.
 
+The floating window is only for its thread: |CTRL-O| does not leave it, and
+other files do not open in it. Close it with q to go back to the code.
+|CTRL-W_T| moves it to a tab page, where all keys still work.
+
 In the thread, |j| and |k| move by screen lines. The keys for replying,
 editing and deleting act on the comment under the cursor.
 
 ==============================================================================
 COMMENTS IN THE MARGIN                                     *commentary-margin*
 
-With `ui.margin.enabled`, threads show in a window to the right of the code,
-level with the lines that they are about.
+With `ui.margin.enabled`, threads show to the right of the code, level with
+the lines that they are about. These notes are only for looking: the cursor
+cannot go there, and window commands pass over them. The bar of a note is
+highlighted while the cursor is on its lines.
 
-A thread shows |commentary-ui.margin.max_lines| lines at most, or fewer when
-the next thread is close. "…" marks a shortened one, and "+2" tells that it
-has two replies. Move the cursor to its lines to see all of it.
+A note shows |commentary-ui.margin.max_lines| lines of the thread at most, or
+fewer when the next one is close. "…" marks a shortened one, and "+2" tells
+that it has two replies. <Leader>rs opens all of it, with its formatting.
+
+Notes never cover code. Beside a long line, a note is shorter or moves down a
+little. Without any room, the comment shows at the end of its line instead.
 
 The margin gets wider, up to |commentary-ui.margin.max_width|, when the code
 has more than |commentary-ui.margin.text_width| columns: the code and the
@@ -441,13 +450,13 @@ ui.margin.text_width                         *commentary-ui.margin.text_width*
         `width`.
 
 ui.margin.max_lines                           *commentary-ui.margin.max_lines*
-        The most lines to show of a thread that the cursor is not on. 0 shows
-        as much as fits above the next thread.
+        The most lines to show of a thread. 0 shows as much as fits above the
+        next one.
 
 ui.margin.min_text_width                 *commentary-ui.margin.min_text_width*
-        The columns that the window always keeps for the code, including the
-        sign and number columns. Without room for that and the margin, there
-        is no margin.
+        The columns that the margin always leaves for the code, including the
+        sign and number columns. In a window without room for both, there is
+        no margin.
 
 ui.margin.narrow                                 *commentary-ui.margin.narrow*
         What to do then:

@@ -195,6 +195,7 @@ local function jump_to_comment(comment)
     return false
   end
 
+  require("commentary.ui").leave_own_window()
   local opened, err = pcall(function()
     vim.cmd("edit " .. vim.fn.fnameescape(absolute_file(comment)))
   end)

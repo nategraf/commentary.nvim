@@ -410,6 +410,50 @@ local function with_source(lines, setup, check)
   if not ok then error(err, 0) end
 end
 
+T["thread windows keep working in a tab page of their own"] = function()
+  local review = require("commentary")
+  local original, received = review.delete_comment, nil
+  review.delete_comment = function(target) received = target.id end
+  local tabs = #vim.api.nvim_list_tabpages()
+  require("commentary.config").setup({})
+  ui.show_comment_list({ comment("moved", "A comment", 1) })
+  local buf = vim.api.nvim_get_current_buf()
+  vim.cmd("wincmd T")
+  MiniTest.expect.equality(#vim.api.nvim_list_tabpages(), tabs + 1)
+  MiniTest.expect.equality(vim.api.nvim_get_current_buf(), buf)
+  local map = vim.fn.maparg("<leader>rd", "n", false, true)
+  map.callback()
+  review.delete_comment = original
+  MiniTest.expect.equality(received, "moved")
+  MiniTest.expect.equality(#vim.api.nvim_list_tabpages(), tabs)
+end
+
+T["comment input can be submitted from a tab page of its own"] = function()
+  local saved
+  local tabs = #vim.api.nvim_list_tabpages()
+  ui.show_comment_input(function(text) saved = text return true end, nil, nil, "Text")
+  local buf = vim.api.nvim_get_current_buf()
+  vim.cmd("wincmd T")
+  vim.api.nvim_buf_set_lines(buf, 0, -1, false, { "Changed" })
+  require("commentary").get_input_buffer_functions(buf).submit()
+  MiniTest.expect.equality(saved, "Changed")
+  MiniTest.expect.equality(#vim.api.nvim_list_tabpages(), tabs)
+end
+
+T["CTRL-O stays in the thread"] = function()
+  with_source({ "one", "two", "three" }, function() vim.cmd("normal! Ggg") end, function(source)
+    ui.show_comment_list({ comment("jumps", "A comment", 1) })
+    local win, buf = vim.api.nvim_get_current_win(), vim.api.nvim_get_current_buf()
+    vim.cmd('exe "normal! 3\\<C-o>"')
+    MiniTest.expect.equality(vim.api.nvim_win_get_buf(win), buf)
+    MiniTest.expect.equality(pcall(vim.cmd, "enew"), false)
+    -- The picker opens files in a window that is for files.
+    ui.leave_own_window()
+    MiniTest.expect.equality(vim.api.nvim_win_is_valid(win), false)
+    MiniTest.expect.equality(vim.api.nvim_get_current_win(), source)
+  end)
+end
+
 T["comment input opens below every screen row of a wrapped line"] = function()
   with_source({ string.rep("word ", 60), "next" }, function() vim.api.nvim_win_set_cursor(0, { 1, 0 }) end, function(source)
     local last = vim.fn.screenpos(source, 1, 299).row

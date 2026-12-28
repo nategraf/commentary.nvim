@@ -55,11 +55,24 @@ local function open(lines, notes, options)
   return vim.api.nvim_get_current_win(), vim.api.nvim_get_current_buf()
 end
 
+--- The notes of a window by row, and the last one's window. Nil without notes.
 local function margin_lines(source)
+  local rows, found = {}, nil
+  for row = 1, vim.api.nvim_win_get_height(source) do
+    rows[row] = ""
+  end
   for _, win in ipairs(vim.api.nvim_tabpage_list_wins(0)) do
-    if win ~= source and vim.api.nvim_win_get_config(win).relative == "" then
-      return vim.api.nvim_buf_get_lines(vim.api.nvim_win_get_buf(win), 0, -1, false), win
+    local place = vim.api.nvim_win_get_config(win)
+    if place.relative == "win" and place.win == source and not place.focusable and place.zindex == 20 then
+      found = win
+      for index, line in ipairs(vim.api.nvim_buf_get_lines(vim.api.nvim_win_get_buf(win), 0, -1, false)) do
+        MiniTest.expect.equality(rows[place.row + index], "") -- Notes do not overlap.
+        rows[place.row + index] = line
+      end
     end
+  end
+  if found then
+    return rows, found
   end
 end
 
@@ -78,7 +91,7 @@ T["comments sit level with their line, even below a wrapped one"] = function()
   local lines = margin_lines(source)
   local row = vim.fn.screenpos(source, 2, 1).row - vim.fn.getwininfo(source)[1].winrow + 1
   MiniTest.expect.equality(row > 2, true)
-  MiniTest.expect.equality(lines[row], "  ┃ About the second")
+  MiniTest.expect.equality(lines[row], "┃ About the second")
 end
 
 T["comments on hidden lines sit with the visible text above them"] = function()
@@ -92,7 +105,7 @@ T["comments on hidden lines sit with the visible text above them"] = function()
   vim.api.nvim_buf_set_extmark(buf, ns, 2, 0, { conceal_lines = "" })
   margin.refresh()
   vim.wait(60)
-  MiniTest.expect.equality(margin_lines(source)[2], "  ┃ About the block")
+  MiniTest.expect.equality(margin_lines(source)[2], "┃ About the block")
 end
 
 T["the margin gives way in a narrow window and returns in a wide one"] = function()
@@ -186,92 +199,111 @@ T["comments and signs on hidden lines show on the visible line"] = function()
   MiniTest.expect.equality(vim.tbl_map(function(sign) return sign.lnum end, signs), { 2 })
 end
 
-T["crowded comments are shortened except the one under the cursor"] = function()
+T["crowded comments are shortened, also at the cursor"] = function()
   local long = "This is a long comment that needs several lines in the margin to be shown completely"
   local source = open({ "one", "two", "three", "four", "five", "six" }, { { 1, long }, { 3, long } })
-  vim.api.nvim_win_set_cursor(source, { 6, 0 })
-  margin.refresh()
-  vim.wait(60)
-  local lines = margin_lines(source)
-  MiniTest.expect.equality(lines[1]:match("…$") ~= nil, true)
-  MiniTest.expect.equality(vim.startswith(lines[3], "  ┃ This is"), true)
-  vim.api.nvim_win_set_cursor(source, { 1, 0 })
-  margin.refresh()
-  vim.wait(60)
-  MiniTest.expect.equality(table.concat(margin_lines(source), " "):gsub("  ┃", ""):gsub("%s+", " "):find(long, 1, true) ~= nil, true)
+  for _, line in ipairs({ 6, 1 }) do
+    vim.api.nvim_win_set_cursor(source, { line, 0 })
+    margin.refresh()
+    vim.wait(60)
+    local lines, last = margin_lines(source)
+    MiniTest.expect.equality(lines[1]:match("…$") ~= nil, true)
+    MiniTest.expect.equality(vim.startswith(lines[3], "┃ This is"), true)
+    MiniTest.expect.equality(vim.api.nvim_win_get_config(last).focusable, false)
+  end
 end
 
-T["long threads are cut to the limit unless the cursor is on them"] = function()
-  local text = {}
+T["long threads are cut to the limit"] = function()
+  local text, lines = {}, {}
   for index = 1, 12 do
     text[index] = "Paragraph " .. index
   end
-  local lines = {}
   for index = 1, 30 do
     lines[index] = "line " .. index
   end
   local source = open(lines, { { 2, table.concat(text, "\n") } }, { max_lines = 4 })
-  vim.api.nvim_win_set_cursor(source, { 30, 0 })
-  margin.refresh()
-  vim.wait(60)
-  local shown = margin_lines(source)
-  MiniTest.expect.equality(shown[5], "  ┃ Paragraph 4 …")
-  MiniTest.expect.equality(shown[6], "")
   vim.api.nvim_win_set_cursor(source, { 2, 0 })
   margin.refresh()
   vim.wait(60)
-  MiniTest.expect.equality(margin_lines(source)[13], "  ┃ Paragraph 12")
+  local shown = margin_lines(source)
+  MiniTest.expect.equality(shown[5], "┃ Paragraph 4 …")
+  MiniTest.expect.equality(shown[6], "")
   config.get("ui.margin").max_lines = 0
-  vim.api.nvim_win_set_cursor(source, { 30, 0 })
   margin.refresh()
   vim.wait(60)
-  MiniTest.expect.equality(margin_lines(source)[13], "  ┃ Paragraph 12")
+  MiniTest.expect.equality(margin_lines(source)[13], "┃ Paragraph 12")
 end
 
-T["the margin shares spare room with the text, and other windows keep theirs"] = function()
-  vim.o.columns = 119
-  local source = open({ "one" }, { { 1, "A comment" } })
-  local _, side = margin_lines(source)
-  local function widths()
+T["notes do not cover long lines"] = function()
+  local code = {}
+  for index = 1, 30 do
+    code[index] = "line " .. index
+  end
+  code[3] = ("x"):rep(120)
+  code[5] = ("y"):rep(120)
+  local long = "one\ntwo\nthree\nfour"
+  local source = open(code, { { 2, long }, { 5, long } })
+  local function check()
+    margin.refresh()
+    vim.wait(60)
+    return margin_lines(source)
+  end
+  local shown = check()
+  -- Cut above a long line, and moved below one.
+  MiniTest.expect.equality(vim.list_slice(shown, 2, 6), { "┃ one …", "", "", "", "┃ one" })
+  -- A wrapped line only takes the rows that it fills.
+  vim.api.nvim_buf_set_lines(0, 4, 5, false, { ("y"):rep(200) })
+  shown = check()
+  MiniTest.expect.equality(vim.list_slice(shown, 5, 6), { "", "┃ one" })
+  -- Without any room, the comment is at the end of its line.
+  local wide = {}
+  for index = 1, 10 do
+    wide[index] = ("z"):rep(120)
+  end
+  vim.api.nvim_buf_set_lines(0, 5, 15, false, wide)
+  shown = check()
+  MiniTest.expect.equality(shown[6], "┃ one …")
+  vim.api.nvim_buf_set_lines(0, 4, 5, false, { ("y"):rep(120) })
+  shown = check()
+  MiniTest.expect.equality(shown[5] .. shown[6] .. shown[7] .. shown[8], "")
+end
+
+T["the margin shares spare room with the text"] = function()
+  local source = open({ "one" }, { { 1, ("word "):rep(60) } })
+  local function columns(total)
+    vim.o.columns = total
     vim.api.nvim_exec_autocmds("VimResized", {})
     vim.wait(60)
-    return { vim.api.nvim_win_get_width(source), vim.api.nvim_win_get_width(side) }
+    local _, note = margin_lines(source)
+    return note and vim.api.nvim_win_get_config(note).col - 1
   end
-  MiniTest.expect.equality(widths(), { 80, 38 })
-  vim.o.columns = 139
-  MiniTest.expect.equality(widths(), { 100, 38 })
-  vim.o.columns = 159
-  MiniTest.expect.equality(widths(), { 110, 48 })
-  vim.o.columns = 219
-  MiniTest.expect.equality(widths(), { 154, 64 })
-  vim.o.columns = 159
-  MiniTest.expect.equality(widths(), { 110, 48 })
-
-  vim.o.columns = 219
-  widths()
-  vim.cmd("botright 40vnew")
-  local other = vim.api.nvim_get_current_win()
-  vim.wo[other].winfixwidth = true
-  vim.api.nvim_set_current_win(source)
-  for _, columns in ipairs({ 219, 190, 170, 219 }) do
-    vim.o.columns = columns
-    vim.wait(60)
-    local got = widths()
-    local shared = columns - 41 - 1
-    MiniTest.expect.equality(vim.api.nvim_win_get_width(other), 40)
-    MiniTest.expect.equality(got[1] + got[2], shared)
-    MiniTest.expect.equality(got[2], math.min(34 + math.floor(math.max(0, shared + 1 - 139) / 2), 60) + 4)
-  end
+  MiniTest.expect.equality(columns(116), nil)
+  MiniTest.expect.equality(columns(117), 80)
+  MiniTest.expect.equality(columns(137), 100)
+  MiniTest.expect.equality(columns(157), 110)
+  MiniTest.expect.equality(columns(217), 154)
 end
 
-T["a width set by hand stays until the room changes"] = function()
-  local source = open({ "one" }, { { 1, "A comment" } })
-  local _, side = margin_lines(source)
-  vim.wo[side].winfixwidth = false
-  vim.api.nvim_win_set_width(source, 70)
-  margin.refresh()
+T["notes are no windows to go to"] = function()
+  local source = open({ "one", "two", "three", "four" }, { { 1, "A comment" }, { 4, "Another" } })
+  vim.cmd("wincmd w")
+  MiniTest.expect.equality(vim.api.nvim_get_current_win(), source)
+  vim.cmd("vsplit")
+  local other = vim.api.nvim_get_current_win()
+  vim.cmd("wincmd w")
+  MiniTest.expect.equality(vim.api.nvim_get_current_win(), source)
+  vim.cmd("wincmd w")
+  MiniTest.expect.equality(vim.api.nvim_get_current_win(), other)
+  vim.api.nvim_set_current_win(source)
+  vim.cmd("only")
   vim.wait(60)
-  MiniTest.expect.equality(vim.api.nvim_win_get_width(source), 70)
+  MiniTest.expect.equality(margin_lines(source)[1], "┃ A comment")
+  -- The last window of a tab page still closes.
+  vim.cmd("tab split")
+  vim.wait(60)
+  MiniTest.expect.equality(margin_lines(vim.api.nvim_get_current_win())[1], "┃ A comment")
+  vim.cmd("close")
+  MiniTest.expect.equality(vim.api.nvim_get_current_win(), source)
 end
 
 T["the margin closes with its window and with its last comment"] = function()
@@ -285,7 +317,7 @@ T["the margin closes with its window and with its last comment"] = function()
   vim.api.nvim_set_current_win(source)
   state.add_comment({ file = require("commentary.utils").normalize_path(vim.api.nvim_buf_get_name(0)), line_start = 1, line_end = 1, comment = "Again" })
   vim.wait(60)
-  MiniTest.expect.equality(#vim.api.nvim_tabpage_list_wins(0), 3)
+  MiniTest.expect.equality(margin_lines(source)[1], "┃ Again")
   vim.cmd("quit")
   vim.wait(60)
   MiniTest.expect.equality(vim.api.nvim_tabpage_list_wins(0), { other })
@@ -297,16 +329,19 @@ T["disabled margins open nothing"] = function()
   MiniTest.expect.equality(virtual_lines(buf), {})
 end
 
-T["a host that comes later takes the place of the margin"] = function()
-  local win, buf = open({ "one", "two" }, { { 1, "Note" } })
-  MiniTest.expect.equality(margin.mode(buf), "margin")
-  local wins = #vim.api.nvim_tabpage_list_wins(0)
-  margin.set_host(win, { window = function() return nil end })
+T["a host tells where the free space is"] = function()
+  local source, buf = open({ "one", "two" }, { { 1, "Note" } })
+  margin.set_host(source, { area = function() return 60, 30 end })
   margin.refresh()
   vim.wait(60)
-  MiniTest.expect.equality(#vim.api.nvim_tabpage_list_wins(0), wins - 1)
-  MiniTest.expect.equality(margin.mode(buf), "eol")
-  margin.set_host(win, nil)
+  local _, note = margin_lines(source)
+  MiniTest.expect.equality(vim.api.nvim_win_get_config(note).col, 61)
+  margin.set_host(source, { area = function() end })
+  margin.refresh()
+  vim.wait(60)
+  MiniTest.expect.equality(margin_lines(source), nil)
+  MiniTest.expect.equality(end_of_line_text(buf)[1]:match("Note$"), "Note")
+  margin.set_host(source, nil)
 end
 
 return T
