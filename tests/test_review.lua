@@ -318,6 +318,13 @@ T["a pending review prevents a comment alone"] = function()
   eq(said("The comment was not sent, and is still here:\nYou have an unfinished review"), true)
   eq(change_names(), { "start" })
   eq(state.get_comment(id, project).comment, "Alone")
+  messages = {}
+  state.add_reply("T1C", "Because", project)
+  sync()
+  commentary.submit_comment(vim.iter(state.get_comments()):find(function(item) return item.comment == "Because" end))
+  settle()
+  eq(said("You have an unfinished review"), true)
+  eq(change_names(), { "start" })
 end
 
 T["an unfinished review of an older commit is left alone"] = function()

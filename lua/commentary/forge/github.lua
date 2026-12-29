@@ -306,13 +306,13 @@ end
 ---@param answered table? The first comment of the thread that it answers
 function M.submit_alone(repository, pull, commit, item, answered)
   local path = string.format("repos/%s/%s/pulls/%d/comments", repository.owner, repository.name, pull.number)
-  if answered then
-    call(path .. "/" .. answered.rest_id .. "/replies", { body = item.text })
-    return
-  elseif pull.review then
-    -- GitHub would refuse it.
+  if pull.review then
+    -- GitHub would refuse it, also if it is a reply.
     error("You have an unfinished review on GitHub, which takes no other comments meanwhile. "
       .. "Stage this one and finish the review instead", 0)
+  elseif answered then
+    call(path .. "/" .. answered.rest_id .. "/replies", { body = item.text })
+    return
   end
   local input = { body = item.text, commit_id = commit, path = item.path }
   if item.on_file then

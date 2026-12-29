@@ -238,7 +238,7 @@ and a message tells which and why.
 
 GitHub allows each user one unfinished review of a pull request. If you have
 one, staged comments are added to it, and finishing sends its drafts too; you
-see how many before. Until then you cannot submit a comment alone.
+see how many before. Until then you cannot submit a comment or reply alone.
 
 If sending fails halfway, finish the review again. What arrived is not sent a
 second time.
