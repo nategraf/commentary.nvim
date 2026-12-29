@@ -44,7 +44,7 @@ commentary.nvim is a fork of [code-review.nvim](https://github.com/choplin/code-
 - ✏️ **Live preview** - See and edit all your comments in one place
 - 🔍 **Find comments** - List all with `<leader>rl` using Telescope, fzf, or quickfix
 - 💬 **Thread discussions** - Keep replies grouped with their comments
-- 🐙 **Pull requests** - Read review comments from GitHub beside the code with `<leader>rg`
+- 🐙 **Pull requests** - Read review comments from GitHub beside the code with `<leader>rg`, and send your own as a review
 
 ## 📦 Installation
 
@@ -162,6 +162,9 @@ require('commentary').setup({
   integrations = {
     thread_sort = "activity",
     delete_threads_key = "<C-g>",
+    stage_key = "<C-a>",
+    submit_key = "<C-y>",
+    finish_key = "<C-e>",
   },
   keymaps = {
     add_comment = "<leader>rc",
@@ -173,6 +176,9 @@ require('commentary').setup({
     show_comment_right = "<leader>rwl",
     reply_comment = "<leader>rr",
     edit_comment = "<leader>re",
+    stage_comment = "<leader>ra",
+    submit_comment = "<leader>ru",
+    finish_review = "<leader>rv",
     delete_comment = "<leader>rd",
     previous_comment = "[r",
     next_comment = "]r",
@@ -313,6 +319,9 @@ end
 | `:CommentaryShowComment`     | `<leader>rs`   | Show comments at cursor position                            |
 | `:CommentaryList [sort]`     | `<leader>rl`   | List threads by `activity` or `file`                         |
 | `:CommentaryFetch [pull]`    | `<leader>rg`   | Fetch the review comments of a pull request                 |
+| `:CommentaryStage`           | `<leader>ra`   | Stage the comment at the cursor for a review, or unstage it |
+| `:CommentarySubmit`          | `<leader>ru`   | Send the comment at the cursor to the pull request alone    |
+| `:CommentaryFinish`          | `<leader>rv`   | Send the staged comments as a review                        |
 | `:[range]CommentaryReattach[!]` | —           | Reattach a thread here; `!` searches across the repository   |
 | `:CommentaryRecover`        | —             | Search recent Git history for exact source snapshots        |
 | `:CommentaryPreview`         | `<leader>rp`   | Open preview window with editable content                   |
@@ -412,7 +421,10 @@ In Telescope or fzf-lua, press `<C-g>` to delete all marked threads, or the
 current thread if none are marked. This removes each whole thread, including
 all replies. The confirmation lists thread/comment counts and sample locations;
 Cancel is the default. Configure `integrations.delete_threads_key` to change
-the shortcut (for example, `<C-e>`).
+the shortcut (for example, `<C-d>`).
+
+`<C-a>` stages the marked threads or unstages them, `<C-y>` submits a comment
+alone, and `<C-e>` finishes the review. See [Pull Requests](#pull-requests).
 
 After confirmation, the picker closes and reports how many threads and comments
 were deleted, including any failures. Reopen `<leader>rl` to see what remains.
@@ -441,17 +453,23 @@ confirmation. Quickfix remains navigation-only.
 `:CommentaryFetch` (`<leader>rg`) shows the review comments of a pull request
 together with your own. It finds the pull request of the checked out commit, also
 from a fork; or name one, as in `:CommentaryFetch 123`. It needs
-[`gh`](https://cli.github.com) with your login, and only reads from GitHub.
+[`gh`](https://cli.github.com) with your login. Nothing is sent until you submit it.
 
 - Threads follow their code like other comments. Outdated ones are shown where
   their code is now, if it is still there. Resolved threads, and comments on
   removed lines, are only in the list.
 - Comments from GitHub cannot be changed here. Replies to them are stored with
-  your own comments, and are not sent.
+  your own comments until you send them.
 - The threads are cached in the Git directory (`.git/commentary/`), a file for each
   pull request, and fetched again in the background when they are older than
   `forge.refresh_seconds`. The files can always be deleted.
 - Fetching and placing happens in a background process, so the editor never waits.
+
+To send comments, stage them with `<leader>ra` and finish the review with
+`<leader>rv`: comment, approve, request changes, or send them as drafts to finish on
+the website. `<leader>ru` submits one comment alone. Local replies to a comment are
+not sent with it. Once sent, a comment belongs to GitHub and cannot be changed here.
+`:help commentary-submit` has the details.
 
 A file in the cache has two lines of JSON: the pull request, and its threads.
 

@@ -6,6 +6,7 @@
 ---   repository(url)              The repository behind a Git remote, or nil
 ---   find(repository, commits)    The pull requests that have one of the commits
 ---   fetch(repository, number)    A pull request with its threads
+--- and, to send comments, the functions for that in commentary.forge.github.
 --- Errors for the user are raised as strings.
 local M = {}
 
@@ -13,6 +14,7 @@ local cache = require("commentary.forge.cache")
 
 local providers = { require("commentary.forge.github") }
 
+--- Run Git and return what it prints, or nil if it fails.
 local function git(root, args, input)
   local command = vim.list_extend({ "git", "-C", root }, args)
   local result = vim.system(command, { stdin = input, env = { GIT_NO_LAZY_FETCH = "1" } }):wait()
@@ -24,6 +26,7 @@ end
 ---@param root string
 ---@return table? provider
 ---@return table? repository
+---@return string? remote
 local function find_repository(root)
   local remotes, order = {}, {}
   for name, url in (git(root, { "remote", "-v" }) or ""):gmatch("([^\t\n]+)\t(%S+) %(fetch%)") do
@@ -36,7 +39,7 @@ local function find_repository(root)
     for _, provider in ipairs(remotes[name] and providers or {}) do
       local repository = provider.repository(remotes[name])
       if repository then
-        return provider, repository
+        return provider, repository, name
       end
     end
   end
@@ -152,16 +155,39 @@ local function anchor_threads(root, pull)
   end
 end
 
---- Fetch a pull request and save it.
+--- The repository that pull requests are made to, or an error for the user.
+---@param root string
+---@return table provider
+---@return table repository
+---@return string remote
+function M.require_repository(root)
+  local provider, repository, remote = find_repository(root)
+  if not provider or not repository then
+    error("No remote of this repository is on GitHub", 0)
+  end
+  return provider, repository, remote
+end
+
+--- Fetch a certain pull request and save it.
+---@param asked string[] Commits at which the user asked for it
+---@return CommentaryForgePull pull With its threads as they are in the cache
+function M.update(root, provider, repository, number, asked)
+  local pull = provider.fetch(repository, number)
+  pull.forge = provider.name
+  pull.asked = asked
+  pull.fetched_at = os.time()
+  anchor_threads(root, pull)
+  cache.save(root, repository.owner .. "/" .. repository.name, pull)
+  return pull
+end
+
+--- Fetch a pull request, and tell what is new.
 ---@param root string
 ---@param number integer? Without it, the one that the checked out commit belongs to
 ---@param again boolean? It is shown already, so this is not about which one to show
 ---@return table result Its `number`, `title` and so on, with counts; or `choices`, when it can be several
 function M.fetch(root, number, again)
-  local provider, repository = find_repository(root)
-  if not provider or not repository then
-    error("No remote of this repository is on GitHub", 0)
-  end
+  local provider, repository = M.require_repository(root)
   local commits = cache.commits(root)
   if #commits == 0 then
     error("This repository has no commits", 0)
@@ -183,16 +209,13 @@ function M.fetch(root, number, again)
     end
   end
 
-  local pull = provider.fetch(repository, number)
-  pull.forge = provider.name
-  pull.asked = asked and { commits[1] } or {}
-  pull.fetched_at = os.time()
-  anchor_threads(root, pull)
+  local old = cache.find(root, repository.owner .. "/" .. repository.name, { forge = provider.name, number = number })
+  local old_threads = old and cache.threads(old) or {}
+  local pull = M.update(root, provider, repository, number, asked and { commits[1] } or {})
 
   local result = { forge = pull.forge, number = pull.number, title = pull.title, threads = #pull.threads, open = 0 }
-  local old = cache.find(root, repository.owner .. "/" .. repository.name, pull)
   local seen = {}
-  for _, thread in ipairs(old and cache.threads(old) or {}) do
+  for _, thread in ipairs(old_threads) do
     for _, comment in ipairs(thread.comments) do seen[comment.id] = true end
   end
   result.new = old and 0 or nil
@@ -202,10 +225,10 @@ function M.fetch(root, number, again)
       if old and not seen[comment.id] and not comment.mine then result.new = result.new + 1 end
     end
   end
-  cache.save(root, repository.owner .. "/" .. repository.name, pull)
   return result
 end
 
-M._find_repository = find_repository
+M.git = git
+M.read_files = read_files
 
 return M

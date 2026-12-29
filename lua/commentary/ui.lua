@@ -190,6 +190,14 @@ local function setup_comment_actions(buf, comment_by_line)
       method = "reply_to_comment",
       desc = "Reply to displayed review comment",
     },
+    stage_comment = {
+      method = "stage_comment",
+      desc = "Stage or unstage displayed review comment",
+    },
+    submit_comment = {
+      method = "submit_comment",
+      desc = "Send displayed review comment",
+    },
   }
 
   for action, action_config in pairs(actions) do

@@ -153,6 +153,21 @@ local defaults = {
       mode = "n",
       key = "<leader>rg",
     },
+    -- Mark the comment at the cursor for the next review, or unmark it
+    stage_comment = {
+      mode = "n",
+      key = "<leader>ra",
+    },
+    -- Send the comment at the cursor to the pull request at once
+    submit_comment = {
+      mode = "n",
+      key = "<leader>ru",
+    },
+    -- Send the staged comments as a review
+    finish_review = {
+      mode = "n",
+      key = "<leader>rv",
+    },
     -- Delete comment at cursor
     delete_comment = {
       mode = "n",
@@ -183,6 +198,9 @@ local defaults = {
     -- Thread order from top to bottom: 'activity', 'file', or a comparator.
     thread_sort = "activity",
     delete_threads_key = "<C-g>",
+    stage_key = "<C-a>",
+    submit_key = "<C-y>",
+    finish_key = "<C-e>",
   },
 }
 

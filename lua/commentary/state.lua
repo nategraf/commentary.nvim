@@ -121,7 +121,7 @@ local function combined_snapshot(space)
   for _, comment in ipairs(space.snapshot or {}) do
     local remote_root = joined[comment.thread_id]
     if remote_root then
-      comment = vim.tbl_extend("force", comment, { parent_id = remote_root.id })
+      comment = vim.tbl_extend("force", comment, { parent_id = remote_root.id, reply_to = remote_root.thread_id })
       for _, field in ipairs({ "thread_id", "scope", "file", "line_start", "line_end", "context_lines", "anchor",
         "anchor_status", "anchor_reason", "anchor_resolved", "anchor_bufnr", "settled" }) do
         comment[field] = remote_root[field]
@@ -670,6 +670,45 @@ function M.update_comment(id, updates, root, seen)
   local ok, reason, current = space.storage.update(id, updates, seen)
   finish_change({ space }, ok and "editor" or "storage")
   return ok, reason, current
+end
+
+--- Mark a comment to be sent with the next review, or take the mark away
+---@param comment table
+---@param staged boolean
+---@return boolean success
+---@return string? reason
+function M.set_staged(comment, staged)
+  local stored = M.get_comment(comment.id, comment.root)
+  local metadata = vim.deepcopy(stored and stored.metadata or {})
+  metadata.staged = staged or nil
+  return M.update_comment(comment.id, { metadata = metadata }, comment.root)
+end
+
+--- Get the comments of a project that are marked for the next review
+---@param root string
+---@return table[]
+function M.get_staged_comments(root)
+  return vim.tbl_filter(utils.is_staged, M.get_comments(root))
+end
+
+--- Remove comments that a forge has now. The local replies to them stay.
+---@param root string
+---@param sent { comment: table, thread: string? }[] Each as it was sent, and its thread on the forge
+---@return table[] changed Those that were edited since. They stay here, without the mark.
+function M.hand_over(root, sent)
+  assert_initialized()
+  local space, changed = workspace_for_change(root), {}
+  for _, item in ipairs(sent) do
+    local seen = item.comment
+    local thread, reason = space.storage.change(seen.id,
+      require("commentary.storage.edits").hand_over(seen, item.thread))
+    if not thread and reason ~= "missing" then
+      table.insert(changed, seen)
+      M.set_staged(seen, false)
+    end
+  end
+  finish_change({ space }, "editor")
+  return changed
 end
 
 --- Delete a comment and the replies after it

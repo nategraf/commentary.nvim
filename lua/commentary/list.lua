@@ -53,18 +53,55 @@ local function delete_threads(selected, close_picker)
   vim.notify(message, #result.failures > 0 and vim.log.levels.ERROR or vim.log.levels.INFO)
 end
 
-local function delete_telescope_threads(prompt_bufnr)
-  local actions = require("telescope.actions")
+--- The marked threads in the Telescope list, or else the selected one.
+local function telescope_selection(prompt_bufnr)
   local action_state = require("telescope.actions.state")
   local entries = action_state.get_current_picker(prompt_bufnr):get_multi_selection()
   if #entries == 0 then
     entries = { action_state.get_selected_entry() }
   end
-  local selected = {}
-  for _, entry in ipairs(entries) do
-    table.insert(selected, entry.value)
+  return vim.tbl_map(function(entry) return entry.value end, entries)
+end
+
+local function delete_telescope_threads(prompt_bufnr)
+  delete_threads(telescope_selection(prompt_bufnr), function()
+    require("telescope.actions").close(prompt_bufnr)
+  end)
+end
+
+--- The comment that the keys for sending are about, if that is clear: the first one
+--- of a local thread, or the only local answer in a thread of the pull request.
+local function sendable_comment(thread_data)
+  local root = thread_data.root_comment
+  if not root.source then
+    return root
   end
-  delete_threads(selected, function() actions.close(prompt_bufnr) end)
+  local own = vim.tbl_filter(function(reply) return not reply.source end, thread_data.replies or {})
+  if #own == 1 then
+    return own[1]
+  end
+  vim.notify(#own == 0 and "This thread has no comment of yours to send"
+    or "Several comments in this thread can be sent; open it and choose one", vim.log.levels.WARN)
+end
+
+--- Stage threads, or unstage them if all are staged already.
+---@return table[] changed Those of the items that changed
+local function stage_threads(selected)
+  local entries = {}
+  for _, item in ipairs(selected) do
+    local comment = sendable_comment(item.data)
+    if comment then table.insert(entries, { item = item, comment = comment }) end
+  end
+  local unstaged = vim.tbl_filter(function(entry) return not utils.is_staged(entry.comment) end, entries)
+  local changed = {}
+  for _, entry in ipairs(#unstaged > 0 and unstaged or entries) do
+    if require("commentary").stage_comment(entry.comment) then
+      -- The list has copies of the comments.
+      entry.comment.metadata = vim.tbl_extend("force", entry.comment.metadata or {}, { staged = #unstaged > 0 })
+      table.insert(changed, entry.item)
+    end
+  end
+  return changed
 end
 
 local function thread_activity(thread_data)
@@ -144,6 +181,7 @@ end
 local function anchor_label(comment)
   local labels = {}
   if comment.source then table.insert(labels, comment.source) end
+  if utils.is_staged(comment) then table.insert(labels, "staged") end
   if comment.pending then table.insert(labels, "pending") end
   local status = comment.anchor_status
   if comment.settled then
@@ -159,6 +197,12 @@ local function anchor_label(comment)
   return #labels > 0 and "[" .. table.concat(labels, ", ") .. "] " or ""
 end
 
+--- The labels of a thread, also for a staged answer in it.
+local function thread_label(thread_data)
+  local answer = vim.iter(thread_data.replies or {}):any(utils.is_staged)
+  return (answer and "[staged answer] " or "") .. anchor_label(thread_data.root_comment)
+end
+
 local function thread_count_label(thread_data)
   local count = #(thread_data.replies or {}) + 1
   return count > 1 and string.format("[%d] ", count) or ""
@@ -169,7 +213,7 @@ local function telescope_thread_entry_parts(thread_info)
   local filename = vim.fn.fnamemodify(utils.display_file(root), ":~:.")
   local line = utils.line_label(root)
   local text = root.comment:match("^[^\n]*") or root.comment
-  return filename, line, thread_count_label(thread_info.data), anchor_label(root) .. text
+  return filename, line, thread_count_label(thread_info.data), thread_label(thread_info.data) .. text
 end
 
 local function format_telescope_thread_entry(thread_info)
@@ -200,6 +244,22 @@ local function make_telescope_thread_displayer(entry_display)
       { text, "TelescopeResultsComment" },
     })
   end
+end
+
+--- Stage threads in the Telescope list, which stays open.
+local function stage_telescope_threads(prompt_bufnr)
+  local picker = require("telescope.actions.state").get_current_picker(prompt_bufnr)
+  local changed = stage_threads(telescope_selection(prompt_bufnr))
+  if #changed == 0 then return end
+  local row = picker:get_selection_row()
+  for index = 1, picker.manager:num_results() do
+    local entry = picker.manager:get_entry(index)
+    if entry and vim.list_contains(changed, entry.value) then
+      entry.ordinal = format_telescope_thread_entry(entry.value)
+      picker:entry_adder(index, entry, nil, false)
+    end
+  end
+  picker:set_selection(row)
 end
 
 local function jump_to_comment(comment)
@@ -665,7 +725,7 @@ function M.list_threads_with_fzf_lua(sort_mode)
       "%s: %s%s%s",
       utils.location(root_comment),
       thread_count_label(thread_info.data),
-      anchor_label(root_comment),
+      thread_label(thread_info.data),
       preview_text
     )
 
@@ -789,6 +849,20 @@ function M.list_threads_with_fzf_lua(sort_mode)
     entries_by_display[display] = entry
   end
 
+  local function fzf_key(option)
+    return (config.get("integrations." .. option):lower():gsub("<c%-([^>]+)>", "ctrl-%1"))
+  end
+  local function items_of(selected)
+    local items = {}
+    for _, display in ipairs(selected or {}) do
+      local entry = entries_by_display[display]
+      if entry then
+        table.insert(items, { id = entry.thread_id, data = entry.thread_data })
+      end
+    end
+    return items
+  end
+
   fzf.fzf_exec(display_strings, {
     prompt = "Code Review Threads> ",
     fzf_opts = {
@@ -807,15 +881,21 @@ function M.list_threads_with_fzf_lua(sort_mode)
       vim.defer_fn(cleanup_temp_buffers, 100)
     end,
     actions = {
-      [config.get("integrations.delete_threads_key"):lower():gsub("<c%-([^>]+)>", "ctrl-%1")] = function(selected)
-        local threads_to_delete = {}
-        for _, display in ipairs(selected or {}) do
-          local entry = entries_by_display[display]
-          if entry then
-            table.insert(threads_to_delete, { id = entry.thread_id, data = entry.thread_data })
-          end
-        end
-        delete_threads(threads_to_delete)
+      [fzf_key("stage_key")] = function(selected)
+        stage_threads(items_of(selected))
+      end,
+      [fzf_key("submit_key")] = function(selected)
+        local item = items_of(selected)[1]
+        local comment = item and sendable_comment(item.data)
+        if comment then require("commentary").submit_comment(comment) end
+      end,
+      [fzf_key("finish_key")] = function(selected)
+        local item = items_of(selected)[1]
+        require("commentary.forge").finish(item and item.data.root_comment.root or state.project_root())
+      end,
+      -- The last one wins if keys are the same. Deletion had its key first.
+      [fzf_key("delete_threads_key")] = function(selected)
+        delete_threads(items_of(selected))
       end,
       ["default"] = function(selected)
         if not selected or #selected == 0 then
@@ -889,6 +969,23 @@ function M.list_threads_with_telescope(sort_mode)
       },
       attach_mappings = function(prompt_bufnr, map)
         for _, mode in ipairs({ "i", "n" }) do
+          map(mode, config.get("integrations.stage_key"), function()
+            stage_telescope_threads(prompt_bufnr)
+          end)
+          map(mode, config.get("integrations.submit_key"), function()
+            local entry = action_state.get_selected_entry()
+            local comment = entry and sendable_comment(entry.value.data)
+            if comment then
+              actions.close(prompt_bufnr)
+              require("commentary").submit_comment(comment)
+            end
+          end)
+          map(mode, config.get("integrations.finish_key"), function()
+            local entry = action_state.get_selected_entry()
+            actions.close(prompt_bufnr)
+            require("commentary.forge").finish(entry and entry.value.data.root_comment.root or state.project_root())
+          end)
+          -- The last one wins if keys are the same. Deletion had its key first.
           map(mode, config.get("integrations.delete_threads_key"), function()
             delete_telescope_threads(prompt_bufnr)
           end)
@@ -929,6 +1026,7 @@ M._make_telescope_thread_displayer = make_telescope_thread_displayer
 M._sort_thread_list = sort_thread_list
 M._reverse_copy = reverse_copy
 M._delete_threads = delete_threads
+M._stage_threads = stage_threads
 M._delete_telescope_threads = delete_telescope_threads
 
 return M

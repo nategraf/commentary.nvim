@@ -310,13 +310,20 @@ function M.save_to_file(filepath, content)
   return true
 end
 
+--- Whether a comment is marked for the next review.
+---@param comment table
+---@return boolean
+function M.is_staged(comment)
+  return not comment.source and type(comment.metadata) == "table" and comment.metadata.staged == true
+end
+
 --- Who wrote a comment, and where if not here.
 ---@param comment table
 ---@return string
 function M.author_label(comment)
   local author = comment.author or vim.fn.expand("$USER")
   if not comment.source then
-    return author
+    return author .. (M.is_staged(comment) and " (staged)" or "")
   end
   return author .. " on " .. comment.source .. (comment.pending and " (pending)" or "")
 end

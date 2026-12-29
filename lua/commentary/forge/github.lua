@@ -1,6 +1,6 @@
 --- GitHub, through its command line program `gh`, which has the user's login.
---- Everything here only reads. It waits for the answers, so it runs in the
---- background process (see commentary.forge.sync).
+--- It waits for the answers, so it runs in the background process (see
+--- commentary.forge.sync). Only the functions for sending change something there.
 local M = { name = "GitHub" }
 
 ---@class CommentaryForgeRepository
@@ -22,9 +22,14 @@ function M.repository(url)
   end
 end
 
-local function ask(query, variables)
-  local ok, process = pcall(vim.system, { "gh", "api", "graphql", "--hostname", "github.com", "--input", "-" }, {
-    stdin = vim.json.encode({ query = query, variables = variables }),
+--- Call the API and wait for the answer.
+---@param path string
+---@param payload table
+---@return table
+local function call(path, payload)
+  local command = { "gh", "api", path, "--hostname", "github.com", "--method", "POST", "--input", "-" }
+  local ok, process = pcall(vim.system, command, {
+    stdin = vim.json.encode(payload),
     env = { GH_PROMPT_DISABLED = "1", NO_COLOR = "1" },
     timeout = 60000,
   })
@@ -34,14 +39,24 @@ local function ask(query, variables)
   local result = process:wait()
   local decoded, answer = pcall(vim.json.decode, result.stdout or "", { luanil = { object = true, array = true } })
   if decoded and type(answer) == "table" then
-    if answer.errors and answer.errors[1] then
-      error("GitHub: " .. tostring(answer.errors[1].message), 0)
-    elseif answer.data then
-      return answer.data
+    local problems = {}
+    for _, problem in ipairs(type(answer.errors) == "table" and answer.errors or {}) do
+      table.insert(problems, tostring(type(problem) == "table" and (problem.message or problem.code) or problem))
+    end
+    if #problems > 0 then
+      error("GitHub: " .. table.concat(problems, "; "), 0)
+    elseif result.code == 0 then
+      return answer
+    elseif answer.message then
+      error("GitHub: " .. tostring(answer.message), 0)
     end
   end
   local message = vim.trim(result.stderr or "")
   error("GitHub: " .. (message ~= "" and message or "no answer"), 0)
+end
+
+local function ask(query, variables)
+  return call("graphql", { query = query, variables = variables }).data or error("GitHub: no answer", 0)
 end
 
 --- Find the pull requests that have a commit. The search also covers branches in
@@ -84,13 +99,14 @@ function M.find(repository, commits)
   return {}
 end
 
-local comment_fields = "id body createdAt url state isMinimized minimizedReason viewerDidAuthor author{login} "
+local comment_fields = "id fullDatabaseId body createdAt url state isMinimized minimizedReason viewerDidAuthor author{login} "
   .. "originalCommit{oid} diffHunk"
 
 local pull_query = [[
 query($owner:String!,$name:String!,$number:Int!,$after:String,$first:Boolean!){
   repository(owner:$owner,name:$name){pullRequest(number:$number){
-    number title url state headRefOid
+    id number title url state headRefOid baseRefOid baseRefName viewerDidAuthor
+    reviews(states:PENDING,first:5){nodes{id viewerDidAuthor commit{oid}}}
     commits(last:100) @include(if:$first){nodes{commit{oid}}}
     reviewThreads(first:50,after:$after){
       pageInfo{hasNextPage endCursor}
@@ -134,6 +150,7 @@ local function convert_comment(comment)
     url = comment.url,
     pending = comment.state == "PENDING" or nil,
     mine = comment.viewerDidAuthor or nil,
+    rest_id = comment.fullDatabaseId and tostring(comment.fullDatabaseId),
   }
 end
 
@@ -159,8 +176,17 @@ function M.fetch(repository, number)
         state = page.state:lower(),
         head = page.headRefOid,
         commits = vim.tbl_map(function(node) return node.commit.oid end, page.commits.nodes),
+        id = page.id,
+        base = page.baseRefOid,
+        base_name = page.baseRefName,
+        own = page.viewerDidAuthor or nil,
         threads = {},
       }
+      for _, review in ipairs(page.reviews.nodes) do
+        if review.viewerDidAuthor then
+          pull.review = { id = review.id, commit = (review.commit or {}).oid }
+        end
+      end
     end
     for _, thread in ipairs(page.reviewThreads.nodes) do
       local nodes, info = thread.comments.nodes, thread.comments.pageInfo
@@ -195,6 +221,109 @@ function M.fetch(repository, number)
     after = page.reviewThreads.pageInfo.hasNextPage and page.reviewThreads.pageInfo.endCursor or nil
   until not after
   return pull
+end
+
+-- Sending
+
+--- A comment to send. Without `reply_to` it starts a thread at its place.
+---@class CommentaryForgeItem
+---@field id string
+---@field text string
+---@field timestamp integer
+---@field reply_to string? Thread that it answers
+---@field path string?
+---@field on_file boolean?
+---@field first integer? Lines on the reviewed commit
+---@field last integer?
+
+local function thread_input(item)
+  local ranged = item.first < item.last
+  return {
+    path = item.path, body = item.text, line = item.last, side = "RIGHT",
+    startLine = ranged and item.first or nil, startSide = ranged and "RIGHT" or nil,
+  }
+end
+
+--- Start a review, with all of its first comments or not at all. Each user can have
+--- one unfinished review of a pull request.
+---@param pull CommentaryForgePull
+---@param commit string The reviewed commit
+---@param items CommentaryForgeItem[] Only those that can_start_with() allows
+---@param event "COMMENT"|"APPROVE"|"REQUEST_CHANGES"|nil Finish it at once; without it, it stays pending
+---@param body string?
+---@return string review
+function M.start_review(pull, commit, items, event, body)
+  local input = { pullRequestId = pull.id, commitOID = commit, event = event, body = body }
+  if #items > 0 then input.threads = vim.tbl_map(thread_input, items) end
+  local data = ask("mutation($input:AddPullRequestReviewInput!){addPullRequestReview(input:$input){"
+    .. "pullRequestReview{id}}}", { input = input })
+  local review = (data.addPullRequestReview or {}).pullRequestReview
+  return review and review.id or error("GitHub did not start the review", 0)
+end
+
+--- Whether a comment can be part of start_review(). Others are added to it.
+---@param item CommentaryForgeItem
+function M.can_start_with(item)
+  return not item.reply_to and not item.on_file
+end
+
+--- Add a comment to an unfinished review.
+---@param review string
+---@param item CommentaryForgeItem
+function M.add_to_review(review, item)
+  local added
+  if item.reply_to then
+    local data = ask("mutation($input:AddPullRequestReviewThreadReplyInput!){"
+      .. "addPullRequestReviewThreadReply(input:$input){comment{id}}}",
+      { input = { pullRequestReviewId = review, pullRequestReviewThreadId = item.reply_to, body = item.text } })
+    added = (data.addPullRequestReviewThreadReply or {}).comment
+  else
+    local input = item.on_file and { path = item.path, body = item.text, subjectType = "FILE" } or thread_input(item)
+    input.pullRequestReviewId = review
+    local data = ask("mutation($input:AddPullRequestReviewThreadInput!){addPullRequestReviewThread(input:$input){"
+      .. "thread{id}}}", { input = input })
+    added = (data.addPullRequestReviewThread or {}).thread
+  end
+  if not added then
+    error("GitHub did not accept a comment on " .. (item.path or "a thread"), 0)
+  end
+end
+
+--- Finish a review.
+---@param review string
+---@param event "COMMENT"|"APPROVE"|"REQUEST_CHANGES"
+---@param body string?
+function M.submit_review(review, event, body)
+  ask("mutation($input:SubmitPullRequestReviewInput!){submitPullRequestReview(input:$input){pullRequestReview{id}}}",
+    { input = { pullRequestReviewId = review, event = event, body = body } })
+end
+
+--- Send one comment that is not part of a review.
+---@param repository CommentaryForgeRepository
+---@param pull CommentaryForgePull
+---@param commit string
+---@param item CommentaryForgeItem
+---@param answered table? The first comment of the thread that it answers
+function M.submit_alone(repository, pull, commit, item, answered)
+  local path = string.format("repos/%s/%s/pulls/%d/comments", repository.owner, repository.name, pull.number)
+  if answered then
+    call(path .. "/" .. answered.rest_id .. "/replies", { body = item.text })
+    return
+  elseif pull.review then
+    -- GitHub would refuse it.
+    error("You have an unfinished review on GitHub, which takes no other comments meanwhile. "
+      .. "Stage this one and finish the review instead", 0)
+  end
+  local input = { body = item.text, commit_id = commit, path = item.path }
+  if item.on_file then
+    input.subject_type = "file"
+  else
+    input.line, input.side = item.last, "RIGHT"
+    if item.first < item.last then
+      input.start_line, input.start_side = item.first, "RIGHT"
+    end
+  end
+  call(path, input)
 end
 
 M._parse_time = parse_time

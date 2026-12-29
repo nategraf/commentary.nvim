@@ -8,7 +8,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
-- `:CommentaryFetch` or `<leader>rg` shows the review comments of a pull request on GitHub with the others. They follow their code, and are fetched again in the background. They can be answered locally; nothing is sent.
+- `:CommentaryFetch` or `<leader>rg` shows the review comments of a pull request on GitHub with the others. They follow their code, and are fetched again in the background. They can be answered locally.
+- Comments can be sent to the pull request: `:CommentaryStage` (`<leader>ra`) marks them for a review, `:CommentaryFinish` (`<leader>rv`) submits it or leaves it as drafts, and `:CommentarySubmit` (`<leader>ru`) sends one alone. The list has `<C-a>`, `<C-e>` and `<C-y>` for this.
 - Comments on a file as a whole, with `:CommentaryFileComment` or `<leader>rf`. They have threads like others, follow the file through renames, and are reached with the usual keys from line 1.
 - Replies have IDs that are stored with them, so a reply stays the same one when others are added, moved, or deleted in the file. Older review files get IDs when their thread is next changed. Older versions of the plugin show the hidden line with the ID as part of the text, and keep it.
 - `:help commentary.nvim`: a help file, with tags for every command, option, function and event.

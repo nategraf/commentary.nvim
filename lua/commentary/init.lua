@@ -68,6 +68,18 @@ function M.setup(opts)
     M.fetch(args.args ~= "" and args.args or nil)
   end, { desc = "Fetch the review comments of a pull request", nargs = "?" })
 
+  vim.api.nvim_create_user_command("CommentaryStage", function()
+    M.stage_comment_at_cursor()
+  end, { desc = "Mark the comment at the cursor for the next review, or unmark it" })
+
+  vim.api.nvim_create_user_command("CommentarySubmit", function()
+    M.submit_comment_at_cursor()
+  end, { desc = "Send the comment at the cursor to the pull request" })
+
+  vim.api.nvim_create_user_command("CommentaryFinish", function()
+    M.finish_review()
+  end, { desc = "Send the staged comments as a review of the pull request" })
+
   vim.api.nvim_create_user_command("CommentaryReattach", function(args)
     M.reattach_thread(args.line1, args.line2, args.bang)
   end, { range = true, bang = true, desc = "Attach a thread here; ! searches for locations across the repository" })
@@ -128,6 +140,9 @@ function M.setup(opts)
             show_comment_right = "Show comment in right split",
             list_comments = "List all comments",
             fetch = "Fetch the comments of the pull request",
+            stage_comment = "Stage or unstage the comment at the cursor",
+            submit_comment = "Send the comment at the cursor",
+            finish_review = "Finish the review",
             delete_comment = "Delete comment at cursor",
             edit_comment = "Edit comment at cursor",
             reply_comment = "Reply to comment at cursor",
@@ -151,6 +166,9 @@ function M.setup(opts)
             show_comment_right = function() M.show_comment_at_cursor("right") end,
             list_comments = M.list_comments,
             fetch = function() M.fetch() end,
+            stage_comment = M.stage_comment_at_cursor,
+            submit_comment = M.submit_comment_at_cursor,
+            finish_review = M.finish_review,
             delete_comment = M.delete_comment_at_cursor,
             edit_comment = M.edit_comment_at_cursor,
             reply_comment = M.reply_to_comment_at_cursor,
@@ -665,7 +683,7 @@ local function comment_picker_label(item)
     first_line = first_line:sub(1, 47) .. "..."
   end
   local place = utils.is_file_comment(item) and "File" or string.format("Line %d-%d", item.line_start, item.line_end)
-  return string.format("%s [%s]: %s", place, item.author or "unknown", first_line)
+  return string.format("%s [%s]: %s", place, item.author and utils.author_label(item) or "unknown", first_line)
 end
 
 local function select_comment(comments, prompt, callback)
@@ -750,6 +768,67 @@ function M.edit_comment_at_cursor()
   else
     M.edit_comment(line_comments[1])
   end
+end
+
+--- Mark a comment for the next review, or take the mark away
+---@param comment_data table
+---@return boolean changed
+function M.stage_comment(comment_data)
+  local problem = require("commentary.forge").unsendable(comment_data)
+  if problem then
+    vim.notify(problem, vim.log.levels.WARN)
+    return false
+  end
+  local staged = not utils.is_staged(comment_data)
+  local ok, reason = state.set_staged(comment_data, staged)
+  if ok then
+    vim.notify(string.format("%s; %d in the review", staged and "Staged" or "Unstaged",
+      #state.get_staged_comments(comment_data.root)))
+  else
+    vim.notify("The comment was not changed: " .. edits.explain(reason), vim.log.levels.ERROR)
+  end
+  return ok
+end
+
+--- Send a comment to the pull request, after confirmation
+---@param comment_data table
+function M.submit_comment(comment_data)
+  require("commentary.forge").submit(comment_data)
+end
+
+--- Do something with one of the comments at the cursor that can be sent.
+local function with_sendable_comment(prompt, action)
+  local comments = comments_at_cursor()
+  if #comments == 0 then
+    vim.notify("No comment at cursor position", vim.log.levels.WARN)
+    return
+  end
+  local sendable = vim.tbl_filter(function(item)
+    return not require("commentary.forge").unsendable(item)
+  end, comments)
+  if #sendable > 1 then
+    select_comment(sendable, prompt, function(choice)
+      if choice then action(choice) end
+    end)
+  else
+    -- If there is none, the action tells why.
+    action(sendable[1] or comments[1])
+  end
+end
+
+--- Mark the comment at the cursor for the next review, or take the mark away
+function M.stage_comment_at_cursor()
+  with_sendable_comment("Select comment to stage or unstage:", M.stage_comment)
+end
+
+--- Send the comment at the cursor to the pull request, after confirmation
+function M.submit_comment_at_cursor()
+  with_sendable_comment("Select comment to send:", M.submit_comment)
+end
+
+--- Send the staged comments of the current project as a review
+function M.finish_review()
+  require("commentary.forge").finish(current_project())
 end
 
 ---@param comment_data table

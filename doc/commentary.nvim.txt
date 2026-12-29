@@ -34,16 +34,26 @@ These are the default keys. |commentary-keymaps| tells how to change them.
     <Leader>rr              Reply to it
     <Leader>re              Edit a comment in it
     <Leader>rd              Delete a comment in it, and the later replies
+    <Leader>ra              Stage a comment in it for a review, or unstage it
+    <Leader>ru              Submit a comment in it alone (asks first)
     ]r  [r                  Go to the next or previous comment
 
   All comments ~
 
     <Leader>rl              List all threads
     <Leader>rg              Fetch the comments of the pull request
+    <Leader>rv              Finish the review: send the staged comments
     <Leader>rp              Preview the review, and edit it
     <Leader>ry              Copy the review to the clipboard
     <Leader>rw              Write the review to a file
     <Leader>rx              Delete all comments (asks first)
+
+  In the list of threads (Telescope or fzf-lua) ~
+
+    <C-a>                   Stage the marked threads, or unstage them
+    <C-y>                   Submit the comment alone (asks first)
+    <C-e>                   Finish the review
+    <C-g>                   Delete the marked threads (asks first)
 
   While writing a comment ~
 
@@ -56,6 +66,8 @@ These are the default keys. |commentary-keymaps| tells how to change them.
     <Leader>rr              Reply to the thread
     <Leader>re              Edit the comment under the cursor
     <Leader>rd              Delete the comment under the cursor
+    <Leader>ra              Stage the comment under the cursor, or unstage it
+    <Leader>ru              Submit the comment under the cursor alone
     gf  CTRL-W f            Open the file under the cursor in a split
     q                       Close
 
@@ -177,8 +189,8 @@ COMMENTS OF A PULL REQUEST                           *commentary-pull-request*
 them with your own. It finds the pull request that the checked out commit is
 in, also from a fork. To name one: `:CommentaryFetch 123`.
 
-This needs `gh`, the command line program of GitHub, with your login. All of
-this only reads: nothing is sent to GitHub.
+This needs `gh`, the command line program of GitHub, with your login. Nothing
+is sent to GitHub until you submit it, see |commentary-submit|.
 
 In the list, these threads are labeled `[GitHub]`. Some are only there, and
 not beside the code:
@@ -188,8 +200,8 @@ not beside the code:
     detached                Their code is not in the file any more
 
 You cannot edit, delete or reattach them. A reply is stored with your own
-comments, and appears in the thread only here. The preview, copy and clear
-commands leave out what is from GitHub.
+comments, and appears in the thread only here, until you send it. The preview,
+copy and clear commands leave out what is from GitHub.
 
 The comments are shown as long as the commit, or one below your local commits,
 is checked out. They are fetched again in the background after some time, see
@@ -199,6 +211,37 @@ They are kept in the directory `commentary` in the Git directory. You can
 always delete the files there; to stop showing a pull request, delete its file
 and open the list. General comments on a pull request, and the summaries of
 reviews, are not fetched.
+
+  Sending comments ~
+                                                           *commentary-submit*
+Every comment is local at first. Fetch the pull request, and then send
+comments in one of two ways:
+
+- Stage comments with <Leader>ra, and finish the review with <Leader>rv.
+  Choose to comment, approve or request changes, and write a summary; it can
+  be empty unless you request changes. Or send the comments as drafts, and
+  finish the review on the website.
+- Submit one comment alone with <Leader>ru.
+
+You can send the first comment of a local thread, and your answers to comments
+on GitHub. The local replies to a comment are not sent with it. They stay
+here, below the comment.
+
+Once a comment is sent, GitHub owns it: the local one is removed, and it is
+shown as a comment from GitHub that you cannot change here. That also goes for
+drafts, which are labeled `pending`.
+
+Comments go to the lines of the checked out commit, or of the nearest one
+below that is in the pull request. If one cannot be placed there, for example
+because its lines are not committed or far from any change, nothing is sent,
+and a message tells which and why.
+
+GitHub allows each user one unfinished review of a pull request. If you have
+one, staged comments are added to it, and finishing sends its drafts too; you
+see how many before. Until then you cannot submit a comment alone.
+
+If sending fails halfway, finish the review again. What arrived is not sent a
+second time.
 
 ==============================================================================
 THE REVIEW AS ONE DOCUMENT                                 *commentary-review*
@@ -324,6 +367,17 @@ COMMANDS                                                 *commentary-commands*
                         its number or address; without it, the pull request of
                         the checked out commit. See |commentary-pull-request|.
 
+                                                            *:CommentaryStage*
+:CommentaryStage        Mark the comment at the cursor for the next review, or
+                        take the mark away. See |commentary-submit|.
+
+                                                           *:CommentarySubmit*
+:CommentarySubmit       Send the comment at the cursor to the pull request at
+                        once, after a question.
+
+                                                           *:CommentaryFinish*
+:CommentaryFinish       Send the staged comments as a review.
+
                                                           *:CommentaryPreview*
 :CommentaryPreview      Open the review in a window. See |commentary-preview|.
 
@@ -427,6 +481,9 @@ options with their defaults: >lua
       integrations = {
         thread_sort = "activity",
         delete_threads_key = "<C-g>",
+        stage_key = "<C-a>",
+        submit_key = "<C-y>",
+        finish_key = "<C-e>",
       },
       keymaps = {
         add_comment = "<leader>rc",
@@ -438,6 +495,9 @@ options with their defaults: >lua
         show_comment_right = "<leader>rwl",
         reply_comment = "<leader>rr",
         edit_comment = "<leader>re",
+        stage_comment = "<leader>ra",
+        submit_comment = "<leader>ru",
+        finish_review = "<leader>rv",
         delete_comment = "<leader>rd",
         previous_comment = "[r",
         next_comment = "]r",
@@ -557,7 +617,15 @@ integrations.thread_sort                 *commentary-integrations.thread_sort*
         of its latest comment.
 
 integrations.delete_threads_key   *commentary-integrations.delete_threads_key*
-        The key that deletes threads in the list.
+        The key that deletes threads in the list. If another key below is the
+        same, this one has priority.
+
+integrations.stage_key                     *commentary-integrations.stage_key*
+integrations.submit_key                   *commentary-integrations.submit_key*
+integrations.finish_key                   *commentary-integrations.finish_key*
+        The keys in the list that stage threads, submit a comment alone, and
+        finish the review. In a thread from GitHub, they are about your answer
+        there, if there is just one.
 
   Keys ~
 
@@ -571,8 +639,8 @@ keymaps                                                   *commentary-keymaps*
 <
         `keymaps = false` defines none at all, so that you can map the
         |commentary-lua| functions yourself. In a thread window,
-        `reply_comment`, `edit_comment` and `delete_comment` act on the
-        comment at the cursor.
+        `reply_comment`, `edit_comment`, `delete_comment`, `stage_comment` and
+        `submit_comment` act on the comment at the cursor.
 
 ==============================================================================
 LUA FUNCTIONS                                                 *commentary-lua*
@@ -614,6 +682,15 @@ list_comments({sort})                             *commentary.list_comments()*
 
 fetch({pull})                                             *commentary.fetch()*
         |:CommentaryFetch|
+
+stage_comment_at_cursor()               *commentary.stage_comment_at_cursor()*
+        |:CommentaryStage|
+
+submit_comment_at_cursor()             *commentary.submit_comment_at_cursor()*
+        |:CommentarySubmit|
+
+finish_review()                                   *commentary.finish_review()*
+        |:CommentaryFinish|
 
 preview()                                               *commentary.preview()*
         |:CommentaryPreview|

@@ -144,6 +144,35 @@ function M.revise(revisions)
   end
 end
 
+--- Take a comment out of its thread, because a forge has it now. The others stay, and
+--- if it was the first one, they answer the thread on the forge.
+---@param seen table The comment as it was sent
+---@param reply_to string? ID of that thread
+---@return CommentaryEdit
+function M.hand_over(seen, reply_to)
+  return function(thread)
+    local index, reason, current = M.locate(thread, seen.id, seen)
+    if not index then
+      return nil, reason, current
+    end
+    local result = vim.list_extend({}, thread)
+    local sent = table.remove(result, index)
+    if index == 1 and result[1] then
+      local first = vim.tbl_extend("force", result[1], { frontmatter = sent.frontmatter })
+      first.metadata = vim.tbl_extend("force", first.metadata or {}, {
+        reply_to = reply_to or (sent.metadata or {}).reply_to,
+      })
+      first.metadata.id = nil
+      first.parent_id = nil
+      result[1] = first
+      for position = 2, #result do
+        result[position] = vim.tbl_extend("force", result[position], { parent_id = first.id })
+      end
+    end
+    return result
+  end
+end
+
 --- What to tell the user about a change that was not made.
 ---@param reason string?
 ---@return string

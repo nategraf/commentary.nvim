@@ -55,7 +55,8 @@ T["all commands, functions and highlight groups have a tag"] = function()
     end
   end
   -- These take a comment, so they are only of use inside the plugin.
-  local internal = { reply_to_comment = true, edit_comment = true, delete_comment = true, reattach_thread = true }
+  local internal = { reply_to_comment = true, edit_comment = true, delete_comment = true, reattach_thread = true,
+    stage_comment = true, submit_comment = true }
   for name in pairs(commentary) do
     if not internal[name] then
       MiniTest.expect.equality({ name, tags["commentary." .. name .. "()"] }, { name, 1 })

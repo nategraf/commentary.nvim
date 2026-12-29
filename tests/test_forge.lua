@@ -69,6 +69,7 @@ local function pull(threads, fields, after)
   return { repository = { pullRequest = vim.tbl_extend("force", {
     number = 7, title = "Add a line", url = "https://github.com/o/r/pull/7", state = "OPEN", headRefOid = head,
     commits = { nodes = { { commit = { oid = head } } } },
+    id = "PR", baseRefOid = first, baseRefName = "main", viewerDidAuthor = false, reviews = { nodes = {} },
     reviewThreads = { pageInfo = { hasNextPage = after ~= nil, endCursor = after }, nodes = threads },
   }, fields or {}) } }
 end
