@@ -875,6 +875,10 @@ function M.resolve(comment, preserve_cache)
   if not preserve_cache then
     clear_batch()
   end
+  if comment.old_side then
+    -- It is about lines that the pull request removes or changes.
+    return resolution(comment, nil, "old-side")
+  end
   if utils.is_file_comment(comment) then
     return resolve_file(comment)
   end

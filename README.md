@@ -44,6 +44,7 @@ commentary.nvim is a fork of [code-review.nvim](https://github.com/choplin/code-
 - ✏️ **Live preview** - See and edit all your comments in one place
 - 🔍 **Find comments** - List all with `<leader>rl` using Telescope, fzf, or quickfix
 - 💬 **Thread discussions** - Keep replies grouped with their comments
+- 🐙 **Pull requests** - Read review comments from GitHub beside the code with `<leader>rg`
 
 ## 📦 Installation
 
@@ -151,6 +152,9 @@ require('commentary').setup({
     },
     auto_copy_on_add = false,
   },
+  forge = {
+    refresh_seconds = 300,
+  },
   notifications = {
     enabled = true,
     max_preview_length = 80,
@@ -173,6 +177,7 @@ require('commentary').setup({
     previous_comment = "[r",
     next_comment = "]r",
     list_comments = "<leader>rl",
+    fetch = "<leader>rg",
     preview = "<leader>rp",
     copy = "<leader>ry",
     save = "<leader>rw",
@@ -307,6 +312,7 @@ end
 | `:CommentaryFileComment`     | `<leader>rf`   | Add a comment on the current file as a whole                |
 | `:CommentaryShowComment`     | `<leader>rs`   | Show comments at cursor position                            |
 | `:CommentaryList [sort]`     | `<leader>rl`   | List threads by `activity` or `file`                         |
+| `:CommentaryFetch [pull]`    | `<leader>rg`   | Fetch the review comments of a pull request                 |
 | `:[range]CommentaryReattach[!]` | —           | Reattach a thread here; `!` searches across the repository   |
 | `:CommentaryRecover`        | —             | Search recent Git history for exact source snapshots        |
 | `:CommentaryPreview`         | `<leader>rp`   | Open preview window with editable content                   |
@@ -429,6 +435,25 @@ confirmation. Quickfix remains navigation-only.
    - Native Vim list
    - `:cn`/`:cp` to navigate
    - `<Enter>` to jump to comment location
+
+### Pull Requests
+
+`:CommentaryFetch` (`<leader>rg`) shows the review comments of a pull request
+together with your own. It finds the pull request of the checked out commit, also
+from a fork; or name one, as in `:CommentaryFetch 123`. It needs
+[`gh`](https://cli.github.com) with your login, and only reads from GitHub.
+
+- Threads follow their code like other comments. Outdated ones are shown where
+  their code is now, if it is still there. Resolved threads, and comments on
+  removed lines, are only in the list.
+- Comments from GitHub cannot be changed here. Replies to them are stored with
+  your own comments, and are not sent.
+- The threads are cached in the Git directory (`.git/commentary/`), a file for each
+  pull request, and fetched again in the background when they are older than
+  `forge.refresh_seconds`. The files can always be deleted.
+- Fetching and placing happens in a background process, so the editor never waits.
+
+A file in the cache has two lines of JSON: the pull request, and its threads.
 
 ### Side-by-side Review with diffview.nvim
 

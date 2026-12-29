@@ -19,19 +19,16 @@ if request.operation == "candidates" then
   io.stdout:write(vim.json.encode(require("commentary.candidate-search").search(request.comment, request.cwd)))
   return
 end
+if request.operation == "fetch" then
+  local ok, result = pcall(require("commentary.forge.sync").fetch, request.root, request.number, request.again)
+  io.stdout:write(vim.json.encode(ok and result or { error = tostring(result) }))
+  return
+end
 local anchor = require("commentary.anchor")
 if request.renames then anchor.renames(request.renames) end
 local results, missing = {}, {}
-for _, workspace in ipairs(request.workspaces) do
-  -- Do not initialize storage: initialization includes legacy migration writes.
-  local store = not workspace.comments and require("commentary.storage.file").open(workspace.directory) or nil
-  local comments = store and store.get_all() or workspace.comments
-  local recovered, evidence = require("commentary.history").recover(
-    comments, workspace.root, workspace.evidence, request.recover
-  )
-  local rooted = vim.tbl_map(function(comment)
-    return vim.tbl_extend("force", comment, { root = workspace.root })
-  end, recovered)
+--- Where comments are now.
+local function locate(rooted)
   local locations = {}
   for index, comment in ipairs(anchor.resolve_all(rooted)) do
     -- Buffer numbers of this process mean nothing to the editor.
@@ -50,6 +47,39 @@ for _, workspace in ipairs(request.workspaces) do
       table.insert(missing, path)
     end
   end
+  return locations
+end
+
+--- Comments from a forge, as last fetched. Like threads from storage, they are
+--- only sent when they are new to the editor.
+local function read_remote(root, known)
+  local cache = require("commentary.forge.cache")
+  local pull = cache.select(root)
+  local version = pull and cache.version(pull)
+  if not pull or not version then return nil end
+  local comments = cache.comments(pull, cache.threads(pull))
+  return {
+    version = version,
+    pull = { forge = pull.forge, number = pull.number, title = pull.title, url = pull.url, path = pull.path,
+      fetched_at = pull.fetched_at },
+    comments = version ~= known and comments or nil,
+    locations = locate(vim.tbl_map(function(comment)
+      return vim.tbl_extend("force", comment, { root = root })
+    end, comments)),
+  }
+end
+
+for _, workspace in ipairs(request.workspaces) do
+  -- Do not initialize storage: initialization includes legacy migration writes.
+  local store = not workspace.comments and require("commentary.storage.file").open(workspace.directory) or nil
+  local comments = store and store.get_all() or workspace.comments
+  local recovered, evidence = require("commentary.history").recover(
+    comments, workspace.root, workspace.evidence, request.recover
+  )
+  local rooted = vim.tbl_map(function(comment)
+    return vim.tbl_extend("force", comment, { root = workspace.root })
+  end, recovered)
+  local locations = locate(rooted)
   -- The editor has most threads already. Send only what is new to it, as decoding
   -- a long review would interrupt typing.
   local threads
@@ -68,7 +98,8 @@ for _, workspace in ipairs(request.workspaces) do
     end
   end
   -- Derived provenance is a session cache, not an edit to stored metadata.
-  table.insert(results, { root = workspace.root, threads = threads, locations = locations, evidence = evidence })
+  table.insert(results, { root = workspace.root, threads = threads, locations = locations, evidence = evidence,
+    remote = read_remote(workspace.root, workspace.remote_version) })
 end
 io.stdout:write(vim.json.encode(#missing > 0 and { missing = missing }
   or { workspaces = results, renames = anchor.renames() }))

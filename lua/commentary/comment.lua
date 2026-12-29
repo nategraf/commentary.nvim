@@ -99,7 +99,7 @@ function M.update_indicators(comments)
   local comments_by_buf = {}
   local buffers = anchor.buffer_map()
   for _, comment in ipairs(comments) do
-    if anchor.is_attached(comment) then
+    if anchor.is_attached(comment) and not comment.settled then
       local bufnr = comment.anchor_bufnr or buffers[anchor.absolute_file(comment.file, comment.root)]
       if bufnr then
         comments_by_buf[bufnr] = comments_by_buf[bufnr] or {}

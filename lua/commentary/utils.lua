@@ -310,4 +310,15 @@ function M.save_to_file(filepath, content)
   return true
 end
 
+--- Who wrote a comment, and where if not here.
+---@param comment table
+---@return string
+function M.author_label(comment)
+  local author = comment.author or vim.fn.expand("$USER")
+  if not comment.source then
+    return author
+  end
+  return author .. " on " .. comment.source .. (comment.pending and " (pending)" or "")
+end
+
 return M

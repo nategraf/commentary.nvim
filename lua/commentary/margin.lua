@@ -128,7 +128,7 @@ local function thread_lines(thread, width)
     for _, text in ipairs(wrap(comment.comment, width - #indent)) do
       table.insert(lines, { indent .. text, "CommentaryMargin" })
     end
-    local meta = (thread.on_file and index == 1 and "File · " or "") .. (comment.author or "Unknown")
+    local meta = (thread.on_file and index == 1 and "File · " or "") .. require("commentary.utils").author_label(comment)
     if comment.timestamp then
       meta = meta .. " · " .. os.date("%b %d %H:%M", comment.timestamp)
     end

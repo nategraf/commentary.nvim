@@ -100,6 +100,38 @@ local function collect(root, get)
   return result
 end
 
+--- The comments of a project with those from its forge. A local answer to a remote
+--- comment is a thread of its own in storage, so that it is kept when the remote
+--- thread is not there. Here it joins that thread.
+---@param space CommentaryWorkspace
+---@return table[]
+local function combined_snapshot(space)
+  if not space.remote then
+    return space.snapshot or {}
+  end
+  local combined = vim.list_extend({}, space.remote.snapshot)
+  local remote_roots, joined = {}, {}
+  for _, comment in ipairs(combined) do
+    if not comment.parent_id then remote_roots[comment.thread_id] = comment end
+  end
+  for _, comment in ipairs(space.snapshot or {}) do
+    local remote_root = not comment.parent_id and comment.metadata and remote_roots[comment.metadata.reply_to]
+    if remote_root then joined[comment.thread_id] = remote_root end
+  end
+  for _, comment in ipairs(space.snapshot or {}) do
+    local remote_root = joined[comment.thread_id]
+    if remote_root then
+      comment = vim.tbl_extend("force", comment, { parent_id = remote_root.id })
+      for _, field in ipairs({ "thread_id", "scope", "file", "line_start", "line_end", "context_lines", "anchor",
+        "anchor_status", "anchor_reason", "anchor_resolved", "anchor_bufnr", "settled" }) do
+        comment[field] = remote_root[field]
+      end
+    end
+    table.insert(combined, comment)
+  end
+  return combined
+end
+
 local function loaded_workspace(root)
   for _, space in ipairs(workspaces) do
     if space.root == root then
@@ -273,6 +305,25 @@ local function find_comment(id, root)
   end
 end
 
+--- Find a comment from a forge.
+---@param id string
+---@param root string?
+---@return CommentaryWorkspace? space
+---@return table? comment
+local function find_remote_comment(id, root)
+  for _, space in ipairs(workspaces) do
+    for _, comment in ipairs((not root or space.root == root) and space.remote and space.remote.comments or {}) do
+      if comment.id == id then
+        return space, comment
+      end
+    end
+  end
+end
+
+local function missing_reason(id, root)
+  return find_remote_comment(id, root) and "remote" or "missing"
+end
+
 --- Read the threads again from storage.
 ---@param root string?
 ---@return table threads By commentary.thread's key()
@@ -363,13 +414,14 @@ function M.request_sync(callback, options)
     table.insert(directories, directory)
     local threads = space.threads or {}
     local comments = not directory and space.storage.get_all() or nil
-    held[space.root] = { threads = threads, comments = comments }
+    held[space.root] = { threads = threads, comments = comments, remote = space.remote }
     table.insert(requests, {
       root = space.root,
       directory = directory,
       comments = comments,
       versions = vim.tbl_map(function(thread) return thread.version end, threads),
       evidence = space.evidence,
+      remote_version = space.remote and space.remote.version,
     })
   end
   if watching then
@@ -406,10 +458,21 @@ function M.request_sync(callback, options)
         end
         space.evidence = data.evidence
         space.snapshot = snapshot
+        space.remote = data.remote
+        if space.remote then
+          -- The worker leaves them out when they are as they were.
+          space.remote.comments = space.remote.comments or held[data.root].remote.comments
+          space.remote.snapshot = {}
+          for index, comment in ipairs(space.remote.comments) do
+            space.remote.snapshot[index] = vim.tbl_extend("force", comment, data.remote.locations[index])
+            space.remote.snapshot[index].root = space.root
+          end
+          require("commentary.forge").keep_fresh(space.root, space.remote.pull)
+        end
       end
     end
     recover_history = false
-    local snapshot = collect(nil, function(space) return space.snapshot end)
+    local snapshot = collect(nil, combined_snapshot)
     require("commentary.anchor").apply_snapshot(snapshot)
     M.refresh_ui(snapshot)
     sort_changes(changes)
@@ -478,16 +541,35 @@ function M.add_comment(comment_data)
   return id
 end
 
---- Get all comments, with their current locations
+--- Get all comments, with their current locations, including those from a forge
 ---@param root string? Only those of this project
 ---@return table[]
 function M.get_comments(root)
   assert_initialized()
   local anchor = require("commentary.anchor")
   if background then
-    return anchor.current_positions(collect(root, function(space) return space.snapshot end))
+    return anchor.current_positions(collect(root, combined_snapshot))
   end
   return anchor.resolve_all(collect(root, stored_comments))
+end
+
+--- Get the comments that are stored here, with their current locations
+---@param root string? Only those of this project
+---@return table[]
+function M.get_local_comments(root)
+  assert_initialized()
+  if background then
+    return require("commentary.anchor").current_positions(collect(root, function(space) return space.snapshot end))
+  end
+  return M.get_comments(root)
+end
+
+--- Get the pull request whose comments are shown in a project
+---@param root string
+---@return CommentaryForgePull?
+function M.get_pull(root)
+  local space = loaded_workspace(root)
+  return space and space.remote and space.remote.pull
 end
 
 --- Get a specific comment by ID
@@ -496,6 +578,9 @@ end
 ---@return table?
 function M.get_comment(id, root)
   local space, comment = find_comment(id, root)
+  if not space then
+    space, comment = find_remote_comment(id, root)
+  end
   return space and vim.tbl_extend("force", comment, { root = space.root }) or nil
 end
 
@@ -579,7 +664,7 @@ end
 function M.update_comment(id, updates, root, seen)
   local space = find_comment(id, root)
   if not space then
-    return false, "missing"
+    return false, missing_reason(id, root)
   end
   space = workspace_for_change(space.root)
   local ok, reason, current = space.storage.update(id, updates, seen)
@@ -596,7 +681,7 @@ end
 function M.delete_comment(id, root, seen)
   local space, comment = find_comment(id, root)
   if not space then
-    return false, "missing"
+    return false, missing_reason(id, root)
   end
   space = workspace_for_change(space.root)
   local removed_comments = with_root(
@@ -697,7 +782,7 @@ function M.get_metadata()
   }
 end
 
---- Get comments at specific location
+--- Get comments at specific location, except resolved ones
 ---@param file string Absolute path, or a path from the project of the current directory
 ---@param line number
 ---@param last integer? Last line, when the location covers more than one
@@ -708,7 +793,7 @@ function M.get_comments_at_location(file, line, last)
   local anchor = require("commentary.anchor")
   local path = anchor.absolute_file(file)
   for _, comment in ipairs(M.get_comments()) do
-    if anchor.is_attached(comment) and comment.line_start and last >= comment.line_start and line <= comment.line_end
+    if not comment.settled and anchor.is_attached(comment) and comment.line_start and last >= comment.line_start and line <= comment.line_end
       and anchor.absolute_file(comment.file, comment.root) == path then
       table.insert(results, comment)
     end
@@ -716,14 +801,14 @@ function M.get_comments_at_location(file, line, last)
   return results
 end
 
---- Get the comments on a file as a whole
+--- Get the comments on a file as a whole, except resolved ones
 ---@param file string Absolute path, or a path from the project of the current directory
 ---@return table[]
 function M.get_file_comments(file)
   local anchor = require("commentary.anchor")
   local path = anchor.absolute_file(file)
   return vim.tbl_filter(function(comment)
-    return utils.is_file_comment(comment) and anchor.is_attached(comment)
+    return utils.is_file_comment(comment) and not comment.settled and anchor.is_attached(comment)
       and anchor.absolute_file(comment.file, comment.root) == path
   end, M.get_comments())
 end
@@ -737,7 +822,35 @@ end
 function M.add_reply(parent_id, reply_text, root)
   local space, parent = find_comment(parent_id, root)
   if not space then
-    return nil, "missing"
+    space, parent = find_remote_comment(parent_id, root)
+    if not space then
+      return nil, "missing"
+    end
+    -- What is written here stays here: a local thread that belongs to the remote one.
+    local thread_id, answer = parent.thread_id, nil
+    for _, comment in ipairs(space.storage.get_all()) do
+      if not comment.parent_id and (comment.metadata or {}).reply_to == thread_id then
+        answer = answer or comment
+      end
+    end
+    if not answer then
+      space = workspace_for_change(space.root)
+      local id = space.storage.add({
+        scope = parent.scope,
+        file = parent.file,
+        line_start = parent.line_start,
+        line_end = parent.line_end,
+        context_lines = parent.context_lines,
+        anchor = vim.deepcopy(parent.anchor),
+        comment = reply_text,
+        author = vim.fn.expand("$USER"),
+        metadata = { reply_to = thread_id },
+        replies = {},
+      })
+      finish_change({ space }, "editor")
+      return id
+    end
+    parent = answer
   end
   space = workspace_for_change(space.root)
 
@@ -775,6 +888,7 @@ end
 function M._reset()
   require("commentary.watch").stop()
   require("commentary.refresh").cancel()
+  require("commentary.forge").cancel()
   require("commentary.anchor").clear()
   require("commentary.comment").clear_indicators()
   workspaces = {}

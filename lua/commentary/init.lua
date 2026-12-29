@@ -64,6 +64,10 @@ function M.setup(opts)
     end,
   })
 
+  vim.api.nvim_create_user_command("CommentaryFetch", function(args)
+    M.fetch(args.args ~= "" and args.args or nil)
+  end, { desc = "Fetch the review comments of a pull request", nargs = "?" })
+
   vim.api.nvim_create_user_command("CommentaryReattach", function(args)
     M.reattach_thread(args.line1, args.line2, args.bang)
   end, { range = true, bang = true, desc = "Attach a thread here; ! searches for locations across the repository" })
@@ -123,6 +127,7 @@ function M.setup(opts)
             show_comment_above = "Show comment in split above",
             show_comment_right = "Show comment in right split",
             list_comments = "List all comments",
+            fetch = "Fetch the comments of the pull request",
             delete_comment = "Delete comment at cursor",
             edit_comment = "Edit comment at cursor",
             reply_comment = "Reply to comment at cursor",
@@ -145,6 +150,7 @@ function M.setup(opts)
             show_comment_above = function() M.show_comment_at_cursor("above") end,
             show_comment_right = function() M.show_comment_at_cursor("right") end,
             list_comments = M.list_comments,
+            fetch = function() M.fetch() end,
             delete_comment = M.delete_comment_at_cursor,
             edit_comment = M.edit_comment_at_cursor,
             reply_comment = M.reply_to_comment_at_cursor,
@@ -231,6 +237,7 @@ local function attached_comment_lines()
   local lines = {}
   for _, review_comment in ipairs(state.get_comments()) do
     if anchor.is_attached(review_comment)
+      and not review_comment.settled
       and review_comment.line_start
       and anchor.absolute_file(review_comment.file, review_comment.root) == file then
       local line = review_comment.line_start
@@ -311,7 +318,7 @@ end
 --- Clear the comments of the current project
 function M.clear()
   local root = current_project()
-  local comments = state.get_comments(root)
+  local comments = state.get_local_comments(root)
   local comment_count = #comments
   if comment_count == 0 then
     vim.notify("No comments to clear", vim.log.levels.INFO)
@@ -346,7 +353,7 @@ end
 --- Show preview of the review of the current project
 function M.preview()
   local root = current_project()
-  local comments = state.get_comments(root)
+  local comments = state.get_local_comments(root)
   if #comments == 0 then
     vim.notify("No comments to preview", vim.log.levels.WARN)
     return
@@ -359,7 +366,7 @@ end
 --- Save the review of the current project to a file
 ---@param path string? File path to save to
 function M.save(path)
-  local comments = state.get_comments(current_project())
+  local comments = state.get_local_comments(current_project())
   if #comments == 0 then
     vim.notify("No comments to save", vim.log.levels.WARN)
     return
@@ -393,7 +400,7 @@ end
 
 --- Copy the review of the current project to the clipboard
 function M.copy()
-  local comments = state.get_comments(current_project())
+  local comments = state.get_local_comments(current_project())
   if #comments == 0 then
     vim.notify("No comments to copy", vim.log.levels.WARN)
     return
@@ -483,6 +490,17 @@ function M.list_comments(sort_mode)
   require("commentary.list").list_threads(sort_mode)
 end
 
+--- Fetch the review comments of a pull request, to show them with the others
+---@param pull? integer|string Its number or address; defaults to the one of the checked out commit
+function M.fetch(pull)
+  local number = pull and require("commentary.forge").parse_number(tostring(pull))
+  if pull and not number then
+    vim.notify("Not the number or address of a pull request: " .. pull, vim.log.levels.ERROR)
+    return
+  end
+  require("commentary.forge").fetch(current_project(), number)
+end
+
 --- Select a thread to attach to the current source line or Ex range.
 function M.reattach_thread(first, last, suggest)
   if suggest then return require("commentary.reattach").start() end
@@ -509,7 +527,7 @@ function M.reattach_thread(first, last, suggest)
     return vim.api.nvim_buf_is_valid(bufnr) and vim.api.nvim_buf_get_changedtick(bufnr) == tick
       and vim.api.nvim_buf_get_name(bufnr) == name and vim.fn.getcwd() == cwd
   end
-  local threads = require("commentary.thread").build_thread_tree(state.get_comments())
+  local threads = require("commentary.thread").build_thread_tree(state.get_local_comments())
   local choices = require("commentary.list")._sort_thread_list(threads, "file")
   vim.ui.select(choices, {
     prompt = "Attach thread to " .. utils.location(context),
@@ -691,15 +709,32 @@ local function show_comment_editor(comment_data)
   }, " Edit Comment (C-CR to submit) ", comment_data.comment)
 end
 
+--- Tell that a comment cannot be changed here, if so.
+local function is_remote(comment_data)
+  if comment_data.source then
+    vim.notify("This comment is on " .. comment_data.source .. " and cannot be changed here", vim.log.levels.WARN)
+    return true
+  end
+  return false
+end
+
+--- The comments at the cursor that can be changed.
+local function own_comments_at_cursor()
+  local comments = comments_at_cursor()
+  local own = vim.tbl_filter(function(item) return not item.source end, comments)
+  return #own > 0 and own or comments
+end
+
 --- Edit a specific comment
 ---@param comment_data table Comment to edit
 function M.edit_comment(comment_data)
+  if is_remote(comment_data) then return end
   show_comment_editor(comment_data)
 end
 
 --- Edit comment at cursor position
 function M.edit_comment_at_cursor()
-  local line_comments = comments_at_cursor()
+  local line_comments = own_comments_at_cursor()
 
   if #line_comments == 0 then
     vim.notify("No comment at cursor position", vim.log.levels.WARN)
@@ -731,12 +766,15 @@ end
 --- Delete a specific comment after confirmation
 ---@param comment_data table Comment to delete
 function M.delete_comment(comment_data)
+  if is_remote(comment_data) then return end
   local first_line = comment_data.comment:match("^[^\n]*") or comment_data.comment
   if #first_line > 50 then
     first_line = first_line:sub(1, 47) .. "..."
   end
 
-  local removed = require("commentary.thread").get_comment_and_followups(comment_data, state.get_comments())
+  -- Comments from a forge can be in the same thread. They stay.
+  local removed = vim.tbl_filter(function(item) return not item.source end,
+    require("commentary.thread").get_comment_and_followups(comment_data, state.get_comments()))
   local followup_count = math.max(0, #removed - 1)
   local suffix = ""
   if followup_count > 0 then
@@ -754,7 +792,7 @@ end
 
 --- Delete comment at cursor position
 function M.delete_comment_at_cursor()
-  local line_comments = comments_at_cursor()
+  local line_comments = own_comments_at_cursor()
 
   if #line_comments == 0 then
     vim.notify("No comment at cursor position", vim.log.levels.WARN)

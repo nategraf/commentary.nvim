@@ -1,0 +1,211 @@
+--- Fetches the review threads of a pull request into the cache. This waits for
+--- the network and for Git, so only the background process does it.
+---
+--- A provider is a module with:
+---   name                         What to call the forge
+---   repository(url)              The repository behind a Git remote, or nil
+---   find(repository, commits)    The pull requests that have one of the commits
+---   fetch(repository, number)    A pull request with its threads
+--- Errors for the user are raised as strings.
+local M = {}
+
+local cache = require("commentary.forge.cache")
+
+local providers = { require("commentary.forge.github") }
+
+local function git(root, args, input)
+  local command = vim.list_extend({ "git", "-C", root }, args)
+  local result = vim.system(command, { stdin = input, env = { GIT_NO_LAZY_FETCH = "1" } }):wait()
+  return result.code == 0 and result.stdout or nil
+end
+
+--- The repository that pull requests are made to. In a clone of a fork that is
+--- the one chosen with `gh repo set-default`, or else the remote "upstream".
+---@param root string
+---@return table? provider
+---@return table? repository
+local function find_repository(root)
+  local remotes, order = {}, {}
+  for name, url in (git(root, { "remote", "-v" }) or ""):gmatch("([^\t\n]+)\t(%S+) %(fetch%)") do
+    remotes[name] = url
+    table.insert(order, name)
+  end
+  local chosen = (git(root, { "config", "--get-regexp", "^remote\\..*\\.gh-resolved$" }) or "")
+    :match("remote%.(.-)%.gh%-resolved base")
+  for _, name in ipairs(vim.list_extend({ chosen or "upstream", "upstream", "origin" }, order)) do
+    for _, provider in ipairs(remotes[name] and providers or {}) do
+      local repository = provider.repository(remotes[name])
+      if repository then
+        return provider, repository
+      end
+    end
+  end
+end
+
+--- Read files from Git, all with one process.
+---@param names string[] Such as "commit:path"
+---@return table<string, { oid: string, lines: string[] }> files Those that this clone has
+local function read_files(root, names)
+  local files = {}
+  names = vim.tbl_filter(function(name) return not name:find("\n", 1, true) end, names)
+  if #names == 0 then
+    return files
+  end
+  local output = git(root, { "cat-file", "--batch" }, table.concat(names, "\n") .. "\n") or ""
+  local position = 1
+  for _, name in ipairs(names) do
+    local finish = output:find("\n", position, true)
+    if not finish then break end
+    local oid, kind, size = output:sub(position, finish - 1):match("^(%x+) (%a+) (%d+)$")
+    position = finish + 1
+    if oid then
+      if kind == "blob" then
+        files[name] = { oid = oid, lines = vim.split(output:sub(position, position + size - 1), "\n", { plain = true }) }
+      end
+      position = position + size + 1
+    end
+  end
+  return files
+end
+
+--- The lines of one side of a diff hunk, which ends at the commented line.
+local function hunk_lines(hunk, old_side)
+  local lines = {}
+  for _, line in ipairs(vim.split(hunk or "", "\n", { plain = true })) do
+    local kind = line:sub(1, 1)
+    if kind == " " or kind == (old_side and "-" or "+") then
+      table.insert(lines, line:sub(2))
+    end
+  end
+  return lines
+end
+
+local function trim_return(line)
+  return (line:gsub("\r$", ""))
+end
+
+--- Work out what each thread is about, like for a comment that is made here. The
+--- forge tells lines of certain commits, which this clone may not have. Then the
+--- text in the diff has to do.
+---@param root string
+---@param pull CommentaryForgePull
+local function anchor_threads(root, pull)
+  local wanted, names = {}, {}
+  local function places(thread)
+    local result = {}
+    local function add(range, commit)
+      if range and commit then
+        table.insert(result, { range = range, commit = commit, name = commit .. ":" .. thread.path })
+      end
+    end
+    -- An outdated thread is about code that is not in the newest commit.
+    if not thread.outdated then add(thread.current, pull.head) end
+    add(thread.original, thread.original_commit)
+    return result
+  end
+  for _, thread in ipairs(pull.threads) do
+    for _, place in ipairs(thread.old_side and {} or places(thread)) do
+      if not wanted[place.name] then
+        wanted[place.name] = true
+        table.insert(names, place.name)
+      end
+    end
+  end
+  local files = read_files(root, names)
+
+  for _, thread in ipairs(pull.threads) do
+    local range = not thread.outdated and thread.current or thread.original or thread.current
+    local placed = { version = 1, path = thread.path }
+    thread.file = thread.path
+    if thread.on_file or not range then
+      thread.scope = "file"
+      placed.base_commit = files[pull.head .. ":" .. thread.path] and pull.head or nil
+    else
+      thread.line_start, thread.line_end = range.first, range.last
+      local lines = hunk_lines(thread.hunk, thread.old_side)
+      local count = range.last - range.first + 1
+      for _, place in ipairs(thread.old_side and {} or places(thread)) do
+        local file, first, last = files[place.name], place.range.first, place.range.last
+        local text = file and file.lines[last]
+        -- The diff shows the commented line, so check that this is the one.
+        if text and (#lines == 0 or trim_return(text) == trim_return(lines[#lines])) then
+          placed.base_commit, placed.base_blob = place.commit, file.oid
+          placed.base_line_start, placed.base_line_end = first, last
+          placed.selected = vim.list_slice(file.lines, first, last)
+          placed.before = vim.list_slice(file.lines, math.max(1, first - 3), first - 1)
+          placed.after = vim.list_slice(file.lines, last + 1, math.min(#file.lines, last + 3))
+          break
+        end
+      end
+      if not placed.selected then
+        local first = math.max(1, #lines - count + 1)
+        placed.selected = vim.list_slice(lines, first)
+        placed.before = vim.list_slice(lines, math.max(1, first - 3), first - 1)
+        placed.after = {}
+      end
+      thread.context = placed.selected
+    end
+    thread.anchor = placed
+    for _, field in ipairs({ "path", "on_file", "current", "original", "original_commit", "hunk" }) do
+      thread[field] = nil
+    end
+  end
+end
+
+--- Fetch a pull request and save it.
+---@param root string
+---@param number integer? Without it, the one that the checked out commit belongs to
+---@param again boolean? It is shown already, so this is not about which one to show
+---@return table result Its `number`, `title` and so on, with counts; or `choices`, when it can be several
+function M.fetch(root, number, again)
+  local provider, repository = find_repository(root)
+  if not provider or not repository then
+    error("No remote of this repository is on GitHub", 0)
+  end
+  local commits = cache.commits(root)
+  if #commits == 0 then
+    error("This repository has no commits", 0)
+  end
+  local asked = number ~= nil and not again
+  if not number then
+    local known, distance = cache.select(root)
+    if known and distance == 0 and known.forge == provider.name then
+      number = known.number
+    else
+      local found = provider.find(repository, commits)
+      if #found > 1 then
+        return { choices = found }
+      elseif not found[1] then
+        error("No pull request on " .. provider.name .. " has the checked out commit. Name one: "
+          .. ":CommentaryFetch {number}", 0)
+      end
+      number = found[1].number
+    end
+  end
+
+  local pull = provider.fetch(repository, number)
+  pull.forge = provider.name
+  pull.asked = asked and { commits[1] } or {}
+  pull.fetched_at = os.time()
+  anchor_threads(root, pull)
+
+  local result = { forge = pull.forge, number = pull.number, title = pull.title, threads = #pull.threads, open = 0 }
+  local old = cache.find(root, repository.owner .. "/" .. repository.name, pull)
+  local seen = {}
+  for _, thread in ipairs(old and cache.threads(old) or {}) do
+    for _, comment in ipairs(thread.comments) do seen[comment.id] = true end
+  end
+  result.new = old and 0 or nil
+  for _, thread in ipairs(pull.threads) do
+    result.open = result.open + (thread.resolved and 0 or 1)
+    for _, comment in ipairs(thread.comments) do
+      if old and not seen[comment.id] and not comment.mine then result.new = result.new + 1 end
+    end
+  end
+  cache.save(root, repository.owner .. "/" .. repository.name, pull)
+  return result
+end
+
+M._find_repository = find_repository
+
+return M

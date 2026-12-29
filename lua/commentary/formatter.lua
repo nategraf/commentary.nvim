@@ -29,7 +29,7 @@ function M.format_view(comments)
         append("---", comment)
         append("", comment)
       end
-      append("### " .. (comment.author or vim.fn.expand("$USER")) .. " - "
+      append("### " .. require("commentary.utils").author_label(comment) .. " - "
         .. os.date(config.get("output.date_format"), comment.timestamp), comment)
       append("", comment)
       for _, line in ipairs(vim.split(comment.comment, "\n", { plain = true, trimempty = false })) do

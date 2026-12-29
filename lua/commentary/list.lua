@@ -12,6 +12,11 @@ end
 
 -- Shared by picker adapters; confirmation defaults to keeping the threads.
 local function delete_threads(selected, close_picker)
+  local all = #selected
+  selected = vim.tbl_filter(function(item) return not item.data.root_comment.source end, selected)
+  if #selected < all then
+    vim.notify("Threads of a pull request cannot be deleted here", vim.log.levels.WARN)
+  end
   local targets, seen, summaries, count = {}, {}, {}, 0
   for _, item in ipairs(selected) do
     if not seen[item.id] then
@@ -135,12 +140,23 @@ local function reverse_copy(items)
   return reversed
 end
 
+--- Where a thread comes from if not from here, and what is special about it.
 local function anchor_label(comment)
+  local labels = {}
+  if comment.source then table.insert(labels, comment.source) end
+  if comment.pending then table.insert(labels, "pending") end
   local status = comment.anchor_status
-  if status and status ~= "attached" then
-    return string.format("[%s] ", status)
+  if comment.settled then
+    -- The rest does not matter any more, and leaves less room for the text.
+    table.insert(labels, "resolved")
+  elseif comment.old_side then
+    table.insert(labels, "old side")
+  elseif status and status ~= "attached" then
+    table.insert(labels, status)
+  elseif comment.outdated then
+    table.insert(labels, "outdated")
   end
-  return ""
+  return #labels > 0 and "[" .. table.concat(labels, ", ") .. "] " or ""
 end
 
 local function thread_count_label(thread_data)

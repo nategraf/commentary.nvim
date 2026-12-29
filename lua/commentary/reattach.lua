@@ -130,6 +130,10 @@ function M.start()
     end
   end
   local threads = state.get_stored_threads()
+  if comment and comment.source then
+    vim.notify("A thread of a pull request cannot be reattached", vim.log.levels.WARN)
+    return
+  end
   if comment then
     local data = threads[require("commentary.thread").key(comment)]
     if data then

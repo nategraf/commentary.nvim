@@ -92,6 +92,11 @@ local defaults = {
     -- Automatically copy each new comment to clipboard when added
     auto_copy_on_add = false,
   },
+  -- Comments of pull requests, fetched with :CommentaryFetch.
+  forge = {
+    -- Fetch those that are shown again after this time; false for never.
+    refresh_seconds = 300,
+  },
   -- Notifications emitted when synchronization loads external comments.
   notifications = {
     enabled = true,
@@ -142,6 +147,11 @@ local defaults = {
     list_comments = {
       mode = "n",
       key = "<leader>rl",
+    },
+    -- Fetch the review comments of the pull request
+    fetch = {
+      mode = "n",
+      key = "<leader>rg",
     },
     -- Delete comment at cursor
     delete_comment = {

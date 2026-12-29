@@ -152,6 +152,7 @@ function M.explain(reason)
     missing = "it was deleted in the meantime",
     changed = "it changed in the meantime",
     replies = "it has replies; delete those first",
+    remote = "it belongs to the pull request; change it there",
     locked = "another program is using the review files; try again",
   })[reason] or "the review file could not be written"
 end

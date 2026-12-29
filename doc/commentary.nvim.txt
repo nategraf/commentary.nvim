@@ -11,6 +11,7 @@ such as AI assistants can answer. They stay with their code when it moves.
     Reading comments .................... |commentary-read|
     Comments in the margin .............. |commentary-margin|
     Finding threads ..................... |commentary-list|
+    Comments of a pull request .......... |commentary-pull-request|
     The review as one document .......... |commentary-review|
     When code moves ..................... |commentary-anchors|
     Where comments are stored ........... |commentary-storage|
@@ -38,6 +39,7 @@ These are the default keys. |commentary-keymaps| tells how to change them.
   All comments ~
 
     <Leader>rl              List all threads
+    <Leader>rg              Fetch the comments of the pull request
     <Leader>rp              Preview the review, and edit it
     <Leader>ry              Copy the review to the clipboard
     <Leader>rw              Write the review to a file
@@ -169,6 +171,36 @@ selected. `:CommentaryList file` sorts by file and line instead.
 In the quickfix list, <CR> goes to the code, and threads cannot be deleted.
 
 ==============================================================================
+COMMENTS OF A PULL REQUEST                           *commentary-pull-request*
+
+<Leader>rg fetches the review comments of a pull request on GitHub and shows
+them with your own. It finds the pull request that the checked out commit is
+in, also from a fork. To name one: `:CommentaryFetch 123`.
+
+This needs `gh`, the command line program of GitHub, with your login. All of
+this only reads: nothing is sent to GitHub.
+
+In the list, these threads are labeled `[GitHub]`. Some are only there, and
+not beside the code:
+
+    resolved                Threads that were settled
+    old side                Comments on lines that the pull request removes
+    detached                Their code is not in the file any more
+
+You cannot edit, delete or reattach them. A reply is stored with your own
+comments, and appears in the thread only here. The preview, copy and clear
+commands leave out what is from GitHub.
+
+The comments are shown as long as the commit, or one below your local commits,
+is checked out. They are fetched again in the background after some time, see
+|commentary-forge.refresh_seconds|, with a message if there are new ones.
+
+They are kept in the directory `commentary` in the Git directory. You can
+always delete the files there; to stop showing a pull request, delete its file
+and open the list. General comments on a pull request, and the summaries of
+reviews, are not fetched.
+
+==============================================================================
 THE REVIEW AS ONE DOCUMENT                                 *commentary-review*
 
 These work on all comments of one project: the one of the current file, or of
@@ -286,6 +318,12 @@ COMMANDS                                                 *commentary-commands*
                         List all threads. {sort} is "activity" or "file"; the
                         default is `integrations.thread_sort`.
 
+                                                            *:CommentaryFetch*
+:CommentaryFetch [{pull}]
+                        Fetch the review comments of a pull request. {pull} is
+                        its number or address; without it, the pull request of
+                        the checked out commit. See |commentary-pull-request|.
+
                                                           *:CommentaryPreview*
 :CommentaryPreview      Open the review in a window. See |commentary-preview|.
 
@@ -379,6 +417,9 @@ options with their defaults: >lua
         },
         auto_copy_on_add = false,
       },
+      forge = {
+        refresh_seconds = 300,
+      },
       notifications = {
         enabled = true,
         max_preview_length = 80,
@@ -401,6 +442,7 @@ options with their defaults: >lua
         previous_comment = "[r",
         next_comment = "]r",
         list_comments = "<leader>rl",
+        fetch = "<leader>rg",
         preview = "<leader>rp",
         copy = "<leader>ry",
         save = "<leader>rw",
@@ -500,6 +542,12 @@ notifications.enabled                       *commentary-notifications.enabled*
 notifications.max_preview_length *commentary-notifications.max_preview_length*
         The most characters of the comment to show in it.
 
+  Pull requests ~
+
+forge.refresh_seconds                       *commentary-forge.refresh_seconds*
+        Fetch the comments of a pull request again when it is shown and the
+        last time was this long ago. false only fetches on request.
+
   List ~
 
 integrations.thread_sort                 *commentary-integrations.thread_sort*
@@ -563,6 +611,9 @@ previous_comment()                             *commentary.previous_comment()*
 list_comments({sort})                             *commentary.list_comments()*
         |:CommentaryList|. {sort} can also be a function, as for
         |commentary-integrations.thread_sort|.
+
+fetch({pull})                                             *commentary.fetch()*
+        |:CommentaryFetch|
 
 preview()                                               *commentary.preview()*
         |:CommentaryPreview|
