@@ -59,6 +59,14 @@ local function ask(query, variables)
   return call("graphql", { query = query, variables = variables }).data or error("GitHub: no answer", 0)
 end
 
+--- Ask something that changes nothing. GitHub fails now and then, so try twice.
+local function read(query, variables)
+  local ok, answer = pcall(ask, query, variables)
+  if ok then return answer end
+  vim.uv.sleep(500)
+  return ask(query, variables)
+end
+
 --- Find the pull requests that have a commit. The search also covers branches in
 --- forks, which the pull requests of a commit object do not.
 ---@param repository CommentaryForgeRepository
@@ -73,7 +81,7 @@ function M.find(repository, commits)
     table.insert(searches, string.format("%s:search(query:$%s,type:ISSUE,first:10){nodes{...on PullRequest{"
       .. "number title state headRefOid mergeCommit{oid} commits(last:100){totalCount nodes{commit{oid}}}}}}", name, name))
   end
-  local data = ask("query(" .. table.concat(declared, ",") .. "){" .. table.concat(searches, " ") .. "}", variables)
+  local data = read("query(" .. table.concat(declared, ",") .. "){" .. table.concat(searches, " ") .. "}", variables)
   for index = 1, #searches do
     local commit, found = commits[index], {}
     for _, pull in ipairs((data["q" .. index] or {}).nodes or {}) do
@@ -161,7 +169,7 @@ end
 function M.fetch(repository, number)
   local pull, after
   repeat
-    local data = ask(pull_query, {
+    local data = read(pull_query, {
       owner = repository.owner, name = repository.name, number = number, after = after, first = pull == nil,
     })
     local page = data.repository and data.repository.pullRequest
@@ -191,7 +199,7 @@ function M.fetch(repository, number)
     for _, thread in ipairs(page.reviewThreads.nodes) do
       local nodes, info = thread.comments.nodes, thread.comments.pageInfo
       while info.hasNextPage do
-        local more = ask(comments_query, { id = thread.id, after = info.endCursor }).node.comments
+        local more = read(comments_query, { id = thread.id, after = info.endCursor }).node.comments
         vim.list_extend(nodes, more.nodes)
         info = more.pageInfo
       end
@@ -221,6 +229,12 @@ function M.fetch(repository, number)
     after = page.reviewThreads.pageInfo.hasNextPage and page.reviewThreads.pageInfo.endCursor or nil
   until not after
   return pull
+end
+
+--- Where Git gets the newest commit of a pull request, also from a fork.
+---@param number integer
+function M.head_ref(number)
+  return string.format("pull/%d/head", number)
 end
 
 -- Sending

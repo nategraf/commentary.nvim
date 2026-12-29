@@ -19,6 +19,7 @@ local FORMAT = 1
 ---@field commits string[]
 ---@field threads table[]?
 ---@field forge string? Name of the provider
+---@field former string[]? Commits that it had before it was rewritten
 ---@field asked string[]? Commits at which the user asked for this pull request
 ---@field fetched_at integer?
 ---@field path string? File that it is cached in
@@ -113,7 +114,8 @@ function M.select(root)
     for _, header in ipairs(headers) do
       local rank = index == 1 and vim.list_contains(header.asked, commit) and 3
         or (index == 1 or header.state == "open")
-          and (header.head == commit and 2 or vim.list_contains(header.commits, commit) and 1)
+          and (header.head == commit and 2 or vim.list_contains(header.commits, commit) and 1
+            or vim.list_contains(header.former or {}, commit) and 0.5)
       if rank and (not best or rank > best_rank or (rank == best_rank and header.fetched_at > best.fetched_at)) then
         best, best_rank = header, rank
       end
@@ -206,6 +208,14 @@ function M.save(root, repository, pull)
   local header = { format = FORMAT, asked = {} }
   for key, value in pairs(pull) do
     if key ~= "threads" and key ~= "asked" then header[key] = value end
+  end
+  -- Keep showing it at commits that are not in it any more.
+  header.former = {}
+  for _, commit in ipairs(previous and vim.list_extend(vim.list_extend({}, previous.commits), previous.former or {}) or {}) do
+    if #header.former < 500 and not vim.list_contains(pull.commits, commit)
+      and not vim.list_contains(header.former, commit) then
+      table.insert(header.former, commit)
+    end
   end
   for _, commit in ipairs(vim.list_extend(vim.list_extend({}, pull.asked), previous and previous.asked or {})) do
     if #header.asked < 20 and not vim.list_contains(header.asked, commit) then

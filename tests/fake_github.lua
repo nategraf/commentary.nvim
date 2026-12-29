@@ -42,7 +42,7 @@ local function comment(body, pending)
 end
 
 local function add_thread(input, pending)
-  if input.line and (input.line > state.last or input.line < state.first) then
+  if input.line and input.path == "file.txt" and (input.line > state.last or input.line < state.first) then
     refuse("Line must be part of the diff")
   end
   table.insert(state.threads, {
@@ -108,10 +108,20 @@ elseif query:find("submitPullRequestReview", 1, true) then
     return { data = { submitPullRequestReview = { pullRequestReview = { id = "R" } } } }
   end))
 end
+if state.fail_reads and state.fail_reads > 0 then
+  state.fail_reads = state.fail_reads - 1
+  finish({ errors = { { message = "Something went wrong" } } }, 1)
+end
+-- `lag` reads after a change do not have its threads yet.
+local threads = state.threads
+if state.lag and state.lag > 0 and state.changes then
+  state.lag = state.lag - 1
+  threads = vim.list_slice(threads, 1, 1)
+end
 finish({ data = { repository = { pullRequest = {
   number = 7, id = "PR", title = "Change lines", url = "https://github.com/o/r/pull/7", state = "OPEN",
   headRefOid = state.head, baseRefOid = state.base, baseRefName = "main", viewerDidAuthor = state.own or false,
   commits = { nodes = vim.tbl_map(function(oid) return { commit = { oid = oid } } end, state.commits) },
   reviews = { nodes = { state.review } },
-  reviewThreads = { pageInfo = { hasNextPage = false }, nodes = state.threads },
+  reviewThreads = { pageInfo = { hasNextPage = false }, nodes = threads },
 } } } })

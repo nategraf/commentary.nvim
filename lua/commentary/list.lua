@@ -166,7 +166,18 @@ local function prepare_threads(sort_mode)
     vim.notify("No threads to display", vim.log.levels.INFO)
     return nil
   end
-  return sort_thread_list(require("commentary.thread").build_thread_tree(comments), sort_mode)
+  local threads = sort_thread_list(require("commentary.thread").build_thread_tree(comments),
+    sort_mode ~= "staged" and sort_mode or nil)
+  if sort_mode == "staged" then
+    threads = vim.tbl_filter(function(thread)
+      return utils.is_staged(thread.data.root_comment) or vim.iter(thread.data.replies or {}):any(utils.is_staged)
+    end, threads)
+    if #threads == 0 then
+      vim.notify("No comments are staged", vim.log.levels.INFO)
+      return nil
+    end
+  end
+  return threads
 end
 
 local function reverse_copy(items)
@@ -652,7 +663,7 @@ function M.list_comments()
 end
 
 --- List all threads using quickfix
----@param sort_mode? "activity"|"file"|fun(a: table, b: table): boolean
+---@param sort_mode? "activity"|"file"|"staged"|fun(a: table, b: table): boolean
 function M.list_threads_with_quickfix(sort_mode)
   local thread_list = prepare_threads(sort_mode)
   if not thread_list then return end
@@ -698,7 +709,7 @@ function M.list_threads_with_quickfix(sort_mode)
 end
 
 --- List all threads using fzf-lua
----@param sort_mode? "activity"|"file"|fun(a: table, b: table): boolean
+---@param sort_mode? "activity"|"file"|"staged"|fun(a: table, b: table): boolean
 function M.list_threads_with_fzf_lua(sort_mode)
   local ok, fzf = pcall(require, "fzf-lua")
   if not ok then
@@ -915,7 +926,7 @@ function M.list_threads_with_fzf_lua(sort_mode)
 end
 
 --- List all threads using telescope
----@param sort_mode? "activity"|"file"|fun(a: table, b: table): boolean
+---@param sort_mode? "activity"|"file"|"staged"|fun(a: table, b: table): boolean
 function M.list_threads_with_telescope(sort_mode)
   local ok = pcall(require, "telescope")
   if not ok then
@@ -1006,7 +1017,7 @@ function M.list_threads_with_telescope(sort_mode)
 end
 
 --- List all threads
----@param sort_mode? "activity"|"file"|fun(a: table, b: table): boolean
+---@param sort_mode? "activity"|"file"|"staged"|fun(a: table, b: table): boolean
 function M.list_threads(sort_mode)
   -- Opening the picker is an explicit request for the current review state.
   -- In particular, re-read existing thread files because changing their

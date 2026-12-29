@@ -13,22 +13,39 @@ local function normalize(text)
   return vim.trim((text:gsub("\r\n?", "\n")))
 end
 
---- The line ranges of a file in which a review can have comments: the changes and
---- three lines around them.
----@return { first: integer, last: integer }[]? ranges Nil if this clone cannot tell
-local function commentable(root, base, commit, path)
-  local diff = base
-    and sync.git(root, { "diff", "--no-color", "--no-ext-diff", "--unified=3", base, commit, "--", path })
-  if not diff then
-    return nil
-  end
+--- Compare the reviewed commit with what the pull request started from, like the
+--- forge does: with three lines of context, and hunks that are one line apart are
+--- one. The settings of the user must not change that.
+local function diff(root, base, commit, options, paths)
+  local args = { "--literal-pathspecs", "diff", "--no-color", "--no-ext-diff", "--no-textconv", "--find-renames",
+    "--diff-algorithm=myers", "--indent-heuristic", "--unified=3", "--inter-hunk-context=1" }
+  return sync.git(root, vim.list_extend(vim.list_extend(args, options), vim.list_extend({ base, commit, "--" }, paths)))
+end
+
+--- What a pull request did to a file.
+---@param renames table<string, string> Old paths by the new ones
+---@return { first: integer, last: integer }[]? ranges Lines that can have comments, or nil if the file is unchanged
+local function changed_ranges(root, base, commit, path, renames)
+  local text = diff(root, base, commit, {}, { path, renames[path] })
+  if text == "" then return nil end
   local ranges = {}
-  for start, count in ("\n" .. diff):gmatch("\n@@ %-[%d,]+ %+(%d+),?(%d*) @@") do
+  for start, count in ("\n" .. (text or "")):gmatch("\n@@ %-[%d,]+ %+(%d+),?(%d*) @@") do
     count = count == "" and 1 or tonumber(count)
-    table.insert(ranges, { first = tonumber(start), last = start + count - 1 })
+    if count > 0 then
+      table.insert(ranges, { first = tonumber(start), last = start + count - 1 })
+    end
   end
-  -- The diff of an empty or binary file has no ranges.
-  return (#ranges > 0 or diff == "") and ranges or nil
+  return ranges
+end
+
+--- The files that a pull request renamed: their old paths, by the new ones.
+local function find_renames(root, base, commit)
+  local renames = {}
+  local parts = vim.split(diff(root, base, commit, { "--name-status", "--diff-filter=R", "-z" }, {}) or "", "\0", { plain = true })
+  for index = 1, #parts - 2, 3 do
+    renames[parts[index + 2]] = parts[index + 1]
+  end
+  return renames
 end
 
 --- Where a comment is on the reviewed commit, or why it cannot be there.
@@ -110,7 +127,7 @@ end
 --- Turn the comments of the editor into what the forge needs.
 ---@return CommentaryForgeItem[] items
 ---@return { id: string, reason: string }[] problems
-local function prepare(root, remote, pull, commit, comments)
+local function prepare(root, provider, remote, pull, commit, comments)
   local names = {}
   for _, comment in ipairs(comments) do
     if not comment.reply_to and not comment.lost then
@@ -129,6 +146,15 @@ local function prepare(root, remote, pull, commit, comments)
     base = base and vim.trim(base)
   end
 
+  -- Finding renames compares all changed files, so only for files that are new.
+  local renames
+  local function ranges_of(path)
+    if not renames and not sync.git(root, { "cat-file", "-e", base .. ":" .. path }) then
+      renames = find_renames(root, base, commit)
+    end
+    return changed_ranges(root, base, commit, path, renames or {})
+  end
+
   local items, problems = {}, {}
   for _, comment in ipairs(comments) do
     local item = {
@@ -142,7 +168,8 @@ local function prepare(root, remote, pull, commit, comments)
         problem = "the thread that it answers is gone"
       end
     elseif not has_commit then
-      problem = "this clone does not have the newest commit of the pull request; run git fetch"
+      problem = "this clone does not have the newest commit of the pull request; run\n  git fetch " .. remote .. " "
+        .. provider.head_ref(pull.number)
     elseif pull.review and pull.review.commit ~= pull.head then
       problem = "your unfinished review on " .. pull.forge
         .. " is about an older commit; finish or delete that review there first"
@@ -151,13 +178,14 @@ local function prepare(root, remote, pull, commit, comments)
       found, problem = place(comment, commit, files)
       if found then
         item = vim.tbl_extend("force", item, found)
-        local ranges = commentable(root, base, commit, item.path)
-        if ranges and #ranges == 0 then
+        local ranges = base and ranges_of(item.path)
+        local function near_change(line)
+          return vim.iter(ranges):any(function(range) return line >= range.first and line <= range.last end)
+        end
+        if base and not ranges then
           problem = "the pull request does not change this file"
-        elseif ranges and not item.on_file and not vim.iter(ranges):any(function(range)
-          return item.first >= range.first and item.last <= range.last
-        end) then
-          problem = "its lines are not near one change of the pull request"
+        elseif ranges and not item.on_file and not (near_change(item.first) and near_change(item.last)) then
+          problem = "it has to start and end within 3 lines of a change of the pull request"
         end
       end
     end
@@ -179,7 +207,7 @@ function M.send(request)
   local provider, repository, remote = sync.require_repository(root)
   local pull = sync.update(root, provider, repository, request.number, {})
   local commit = reviewed_commit(root, pull)
-  local prepared, problems = prepare(root, remote, pull, commit, request.comments)
+  local prepared, problems = prepare(root, provider, remote, pull, commit, request.comments)
 
   local items, sent, taken, drafts = {}, {}, {}, 0
   for _, item in ipairs(prepared) do
@@ -237,12 +265,22 @@ function M.send(request)
   local ok, err = pcall(request.mode == "alone" and send_alone or send_review)
   result.error = not ok and tostring(err) or nil
 
-  local fetched, newest = pcall(sync.update, root, provider, repository, request.number, {})
-  taken = {}
+  -- What was just accepted can take a moment to be there.
+  local arrived
+  for attempt = 1, 4 do
+    if attempt > 1 then vim.uv.sleep(1000) end
+    local fetched, newest = pcall(sync.update, root, provider, repository, request.number, {})
+    local missing = false
+    arrived, taken = {}, {}
+    for _, item in ipairs(items) do
+      arrived[item.id] = fetched and find_sent(newest, item, taken) or nil
+      missing = missing or accepted[item.id] and not arrived[item.id]
+    end
+    if not missing then break end
+  end
   for _, item in ipairs(items) do
-    local thread = fetched and find_sent(newest, item, taken) or nil
-    if thread or accepted[item.id] then
-      table.insert(sent, { id = item.id, thread = thread })
+    if arrived[item.id] or accepted[item.id] then
+      table.insert(sent, { id = item.id, thread = arrived[item.id] })
     end
   end
   return result

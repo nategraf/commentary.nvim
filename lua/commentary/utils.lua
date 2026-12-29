@@ -314,7 +314,8 @@ end
 ---@param comment table
 ---@return boolean
 function M.is_staged(comment)
-  return not comment.source and type(comment.metadata) == "table" and comment.metadata.staged == true
+  return not comment.source and type(comment.metadata) == "table"
+    and (comment.metadata.staged == true or type(comment.metadata.staged) == "string")
 end
 
 --- Who wrote a comment, and where if not here.

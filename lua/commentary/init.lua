@@ -60,7 +60,7 @@ function M.setup(opts)
     desc = "List all comments",
     nargs = "?",
     complete = function()
-      return { "activity", "file" }
+      return { "activity", "file", "staged" }
     end,
   })
 
@@ -213,6 +213,10 @@ function M.setup(opts)
       end)
     end,
     desc = "Re-resolve code review anchors after external file changes",
+  })
+  vim.api.nvim_create_autocmd("VimLeavePre", {
+    group = anchor_group,
+    callback = function() require("commentary.forge").finish_sending() end,
   })
   vim.api.nvim_create_autocmd("BufWipeout", {
     group = anchor_group,
@@ -780,10 +784,11 @@ function M.stage_comment(comment_data)
     return false
   end
   local staged = not utils.is_staged(comment_data)
-  local ok, reason = state.set_staged(comment_data, staged)
+  local forge = require("commentary.forge")
+  local ok, reason = state.set_staged(comment_data, staged and forge.review_of(comment_data.root))
   if ok then
     vim.notify(string.format("%s; %d in the review", staged and "Staged" or "Unstaged",
-      #state.get_staged_comments(comment_data.root)))
+      #forge.staged(comment_data.root)))
   else
     vim.notify("The comment was not changed: " .. edits.explain(reason), vim.log.levels.ERROR)
   end

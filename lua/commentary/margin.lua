@@ -199,8 +199,11 @@ local function rows_reaching(win, col)
 end
 
 --- Cut lines to `room`, and mark that there is more.
-local function shorten(lines, room, replies, width)
-  local more = replies > 0 and (" … +" .. replies) or " …"
+local function shorten(lines, room, comments, width)
+  local more = #comments > 1 and (" … +" .. #comments - 1) or " …"
+  if vim.iter(comments):any(require("commentary.utils").is_staged) then
+    more = more .. " (staged)"
+  end
   local text = lines[room][1]
   while text ~= "" and vim.fn.strdisplaywidth(text .. more) > width do
     -- Drop whole words where possible.
@@ -254,7 +257,7 @@ local function place(win, threads, col, width)
       end
       local cut = room < #lines
       if cut then
-        lines = shorten(lines, room, #note.thread.comments - 1, width)
+        lines = shorten(lines, room, note.thread.comments, width)
       end
       table.insert(placed, { row = start, lines = lines, active = is_active(win, note.thread) })
       free = start + room + (cut and 0 or 1)

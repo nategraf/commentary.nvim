@@ -219,6 +219,9 @@ function M.fetch(root, number, again)
     for _, comment in ipairs(thread.comments) do seen[comment.id] = true end
   end
   result.new = old and 0 or nil
+  if old and old.head ~= pull.head then
+    result.moved = vim.list_contains(pull.commits, old.head) and "It has new commits" or "Its commits were rewritten"
+  end
   for _, thread in ipairs(pull.threads) do
     result.open = result.open + (thread.resolved and 0 or 1)
     for _, comment in ipairs(thread.comments) do

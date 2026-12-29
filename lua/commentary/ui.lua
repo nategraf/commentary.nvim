@@ -338,7 +338,9 @@ end
 ---@param context table? Optional context with line_start and line_end
 ---@param title string? Optional window title (defaults to config)
 ---@param initial_text string? Optional text used to populate the input buffer
-function M.show_comment_input(callback, context, title, initial_text)
+---@param submit (fun(text: string): boolean, string?)? What the submit key does, if that is more than saving.
+--- Returns false and a message to keep the window open.
+function M.show_comment_input(callback, context, title, initial_text, submit)
   local conf = config.get("ui.input_window")
 
   -- Create buffer
@@ -488,6 +490,15 @@ function M.show_comment_input(callback, context, title, initial_text)
     end
     if initial_text == nil and saved_text == nil and vim.trim(get_text()) == "" then
       notify_cancelled()
+      vim.api.nvim_buf_set_option(buf, "modified", false)
+      close_handled = true
+      close_window(buf)
+    elseif submit then
+      local ok, problem = submit(get_text())
+      if not ok then
+        vim.notify(problem, vim.log.levels.ERROR)
+        return
+      end
       vim.api.nvim_buf_set_option(buf, "modified", false)
       close_handled = true
       close_window(buf)

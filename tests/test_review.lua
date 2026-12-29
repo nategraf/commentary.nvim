@@ -65,13 +65,14 @@ local function fetch()
 end
 
 --- Comment on lines of the current buffer, and stage it.
-local function add(first, last, text, stage)
+local function add(first, last, text, stage, file)
+  file = file or "file.txt"
   local lines = vim.api.nvim_buf_get_lines(0, 0, -1, false)
-  local context = { bufnr = 0, root = project, file = "file.txt", line_start = first, line_end = last,
+  local context = { bufnr = 0, root = project, file = file, line_start = first, line_end = last,
     lines = vim.list_slice(lines, first, last), before_lines = vim.list_slice(lines, math.max(1, first - 3), first - 1),
     after_lines = vim.list_slice(lines, last + 1, last + 3) }
   context.bufnr = vim.api.nvim_get_current_buf()
-  local id = state.add_comment({ file = "file.txt", root = project, line_start = first, line_end = last,
+  local id = state.add_comment({ file = file, root = project, line_start = first, line_end = last,
     context_lines = context.lines, comment = text, anchor = anchor.capture(context) })
   sync()
   if stage ~= false then commentary.stage_comment(state.get_comment(id, project)) end
@@ -88,7 +89,7 @@ local function finish(label, summary)
     end
     callback(nil)
   end
-  ui.show_comment_input = function(callback) return callback(summary or "") end
+  ui.show_comment_input = function(_, _, _, _, submit) return submit(summary or "") end
   commentary.finish_review()
   settle()
   return offered
@@ -152,7 +153,7 @@ local T = MiniTest.new_set({ hooks = {
 T["staging is kept with the comment, and shown"] = function()
   local id = add(10, 10, "Rename this")
   local file = table.concat(vim.fn.readfile(vim.fn.glob(project .. "/.commentary/*.md")), "\n")
-  match(file, '<!%-%- commentary: {"staged":true} %-%->')
+  match(file, '<!%-%- commentary: {"staged":"https://github.com/o/r/pull/7"} %-%->')
   sync()
   eq(#state.get_staged_comments(project), 1)
   eq(texts(), { "I (staged): Rename this", "octocat on GitHub: Why?" })
@@ -182,7 +183,7 @@ T["a review of new threads is one request"] = function()
   add(13, 13, "Private", false)
   local offered = finish("Request changes", "Please fix")
   eq(title, "Review of GitHub #7, with 2 staged comments:")
-  eq(#offered, 4)
+  eq(#offered, 5)
   eq(change_names(), { "start" })
   local input = remote().changes[1].input
   eq({ input.commitOID, input.event, input.body }, { head, "REQUEST_CHANGES", "Please fix" })
@@ -267,7 +268,7 @@ T["comments that cannot be placed stop the review, and nothing is sent"] = funct
   finish("Comment")
   eq(change_names(), {})
   eq(said("Nothing was sent"), true)
-  eq({ said("file.txt:25: Far away\n  its lines are not near one change"), said("On new text\n  its lines are not like that") },
+  eq({ said("file.txt:25: Far away\n  it has to start and end within 3 lines of a change"), said("On new text\n  its lines are not like that") },
     { true, true })
   eq(#state.get_staged_comments(project), 3)
 end
@@ -347,6 +348,138 @@ T["it is said when a comment is by someone else here"] = function()
   match(asked, "^Send this comment by Claude to GitHub #7 now, under your name")
 end
 
+T["comments go where the pull request changed something, by the rules of the forge"] = function()
+  -- Two commits, so that the pull request renames and changes files.
+  local lines = {}
+  for line = 1, 60 do lines[line] = "text " .. line end
+  git("reset", "-q", "--hard", base)
+  for _, name in ipairs({ "old [name].txt", "hunks.txt", "mode.sh" }) do commit(name, lines) end
+  local start = git("rev-parse", "HEAD")
+  git("mv", "old [name].txt", "new [name].txt")
+  lines[30] = "changed"
+  commit("new [name].txt", lines)
+  lines[30] = "text 30"
+  -- One line between the first two hunks, and two before the third
+  lines[10], lines[18], lines[27] = "changed", "changed", "changed"
+  commit("hunks.txt", lines)
+  vim.uv.fs_chmod(project .. "/mode.sh", 493)
+  local newest = commit("mode.sh", vim.fn.readfile(project .. "/mode.sh"))
+  -- Settings of the user that change how Git shows this
+  git("config", "diff.context", "10")
+  git("config", "diff.interHunkContext", "10")
+  git("config", "diff.renames", "false")
+  remote({ head = newest, base = start, commits = { newest }, threads = {} })
+  fetch()
+  local places = {
+    { "new [name].txt", 26, 26 }, { "new [name].txt", 27, 33, true }, { "new [name].txt", 34, 34 },
+    { "hunks.txt", 6, 6 }, { "hunks.txt", 7, 14, true }, { "hunks.txt", 10, 27, true }, { "hunks.txt", 22, 22 },
+    { "hunks.txt", 22, 24 }, { "mode.sh", 2, 2 },
+  }
+  for _, place in ipairs(places) do
+    vim.cmd("edit " .. vim.fn.fnameescape(project .. "/" .. place[1]))
+    add(place[2], place[3], table.concat(place, " ", 1, 3), true, place[1])
+  end
+  messages = {}
+  finish("Comment")
+  eq(change_names(), {})
+  local problems = vim.iter(messages):find(function(message) return message:find("Nothing was sent", 1, true) end)
+  for _, place in ipairs(places) do
+    local refused = problems:find(": " .. table.concat(place, " ", 1, 3) .. "\n", 1, true) ~= nil
+    eq({ place, refused }, { place, not place[4] })
+  end
+end
+
+T["comments staged for another pull request are left out"] = function()
+  add(12, 12, "For seven")
+  -- The same commit, but now it is in pull request 8
+  vim.fn.delete(project .. "/.git/commentary", "rf")
+  local fake = vim.fn.readfile(original.cwd .. "/tests/fake_github.lua")
+  for index, line in ipairs(fake) do fake[index] = line:gsub("number = 7", "number = 8"):gsub("pull/7", "pull/8") end
+  vim.fn.writefile(fake, directory .. "/fake_github.lua")
+  vim.fn.writefile({ "#!/bin/sh", "cd '" .. directory .. "' && exec '" .. vim.v.progpath
+    .. "' -u NONE -n -i NONE -l fake_github.lua \"$@\"" }, directory .. "/bin/gh")
+  commentary.fetch(8)
+  settle()
+  add(11, 11, "For eight")
+  finish("Comment")
+  eq(title, "Review of GitHub #8, with 1 staged comment, without 1 for other pull requests:")
+  eq(#remote().changes[1].input.threads, 1)
+  eq(vim.tbl_map(function(item) return item.comment end, state.get_staged_comments(project)), { "For seven" })
+end
+
+T["comments stay when the pull request is rewritten"] = function()
+  add(12, 12, "Mine")
+  local old = head
+  git("switch", "-q", "--detach", base)
+  local rewritten = commit("other.txt", { "other" })
+  git("switch", "-q", "--detach", old)
+  remote({ head = rewritten, commits = { rewritten } })
+  messages = {}
+  forge.fetch(project, 7, { again = true })
+  settle()
+  eq(said("Its commits were rewritten"), true)
+  eq(state.get_pull(project).number, 7)
+  eq(texts(), { "I (staged): Mine", "octocat on GitHub: Why?" })
+  finish("Comment")
+  -- It is placed on the newest commit, which does not change this file.
+  eq(said("the pull request does not change this file"), true)
+  remote({ head = ("a"):rep(40), commits = { ("a"):rep(40) } })
+  finish("Comment")
+  eq(said("run\n  git fetch origin pull/7/head"), true)
+end
+
+T["only the submit key submits the review"] = function()
+  ui.show_comment_input = original.input
+  vim.ui.select = function(items, _, callback) callback(items[2]) end
+  commentary.finish_review()
+  settle()
+  vim.api.nvim_buf_set_lines(0, 0, -1, false, { "Good" })
+  vim.cmd("write")
+  vim.cmd("quit")
+  settle()
+  eq(change_names(), {})
+  eq(said("not submitted yet"), true)
+  commentary.finish_review()
+  settle()
+  eq(vim.api.nvim_buf_get_lines(0, 0, -1, false), { "Good" })
+  vim.cmd("write")
+  commentary.get_input_buffer_functions(0).submit()
+  settle()
+  eq(remote().submitted, { event = "APPROVE", body = "Good" })
+end
+
+T["GitHub may fail once when it is only read"] = function()
+  remote({ fail_reads = 1, threads = {} })
+  fetch()
+  eq(texts(), {})
+  remote({ fail_reads = 2 })
+  messages = {}
+  fetch()
+  eq(said("Something went wrong"), true)
+end
+
+T["Neovim waits for comments that are being sent"] = function()
+  add(12, 12, "Last words")
+  local finished = forge.finish_sending
+  vim.ui.select = function(items, _, callback) callback(items[4]) end
+  commentary.finish_review()
+  wait(function() return not forge.is_running() or said("Sending the review") end)
+  wait(function() return said("Sending the review") end)
+  finished()
+  eq(#remote().threads, 2)
+  eq(#state.get_staged_comments(project), 0)
+end
+
+T["comments that GitHub does not show at once are waited for"] = function()
+  local id = add(12, 12, "Slow")
+  state.add_reply(id, "Local", project)
+  sync()
+  remote({ lag = 2 })
+  finish("Comment")
+  eq(texts(), { "I: Local", "me on GitHub: Slow", "octocat on GitHub: Why?" })
+  eq(vim.tbl_count(require("commentary.thread").build_thread_tree(state.get_comments())), 2)
+end
+
 T["the choices fit the review"] = function()
   eq(finish("nothing"), { "Comment, without a verdict", "Approve", "Request changes" })
   finish("Request changes", " ")
@@ -355,7 +488,8 @@ T["the choices fit the review"] = function()
   eq(remote().submitted, { event = "APPROVE" })
   remote({ own = true, submitted = {} })
   add(12, 12, "New")
-  eq(finish("nothing"), { "Comment, without a verdict", "Send as drafts, and finish on the website" })
+  eq(finish("nothing"), { "Comment, without a verdict", "Send as drafts, and finish on the website",
+    "Show the staged comments first" })
 end
 
 T["a comment that changes while it is sent is kept"] = function()

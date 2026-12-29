@@ -674,7 +674,7 @@ end
 
 --- Mark a comment to be sent with the next review, or take the mark away
 ---@param comment table
----@param staged boolean
+---@param staged string|boolean The review that it is for, if that is known
 ---@return boolean success
 ---@return string? reason
 function M.set_staged(comment, staged)

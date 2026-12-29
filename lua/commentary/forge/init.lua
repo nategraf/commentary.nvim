@@ -8,6 +8,8 @@ local M = {}
 
 local runtime = vim.fn.fnamemodify(debug.getinfo(1, "S").source:sub(2), ":h:h:h:h")
 local running = {} ---@type table<string, vim.SystemObj> by project
+local running_quietly = {} ---@type table<string, boolean> Whether the user did not ask for that
+local sending = {} ---@type table<string, boolean> Whether it changes something on the forge
 local queue = {} ---@type table<string, function[]> What to do after that, by project
 local summaries = {} ---@type table<string, string> Those of reviews that are not submitted yet, by project
 local tried = {} ---@type table<string, integer> When a cached pull request was last fetched again
@@ -22,6 +24,7 @@ local function describe(result)
     text = text .. string.format(", %d resolved", result.threads - result.open)
   end
   return text .. ((result.new or 0) > 0 and ", " .. plural(result.new, "new comment") or "")
+    .. (result.moved and "\n" .. result.moved or "")
 end
 
 --- Read the number in "123", "#123" or the address of a pull request.
@@ -37,7 +40,7 @@ end
 ---@param callback fun(result: table) With `error` if it failed
 local function run(root, request, callback)
   local on_exit = vim.schedule_wrap(function(process)
-    running[root] = nil
+    running[root], running_quietly[root], sending[root] = nil, nil, nil
     local ok, result = pcall(vim.json.decode, process.stdout or "")
     if not ok or type(result) ~= "table" then
       local reason = process.code == 124 and "it took too long" or vim.trim(process.stderr or "")
@@ -56,7 +59,8 @@ local function run(root, request, callback)
     timeout = 180000,
   }, on_exit)
   if ok then
-    running[root] = process
+    running[root], running_quietly[root] = process, request.again
+    sending[root] = request.mode ~= nil and request.mode ~= "check" or nil
   else
     on_exit({ code = -1, stderr = tostring(process) })
   end
@@ -69,7 +73,13 @@ end
 function M.fetch(root, number, options)
   local quiet = (options or {}).again == true
   if running[root] then
-    if not quiet then vim.notify("The review comments are being fetched already") end
+    if quiet then
+      return
+    elseif running_quietly[root] and #(queue[root] or {}) == 0 then
+      queue[root] = { function() M.fetch(root, number) end }
+    else
+      vim.notify("The review comments are being fetched already")
+    end
     return
   end
   if not quiet then vim.notify("Fetching review comments…") end
@@ -86,7 +96,7 @@ function M.fetch(root, number, options)
       end)
     else
       require("commentary.state").request_sync(function()
-        if not quiet or (result.new or 0) > 0 then vim.notify(describe(result)) end
+        if not quiet or (result.new or 0) > 0 or result.moved then vim.notify(describe(result)) end
       end)
     end
   end)
@@ -101,6 +111,29 @@ function M.unsendable(comment)
   elseif comment.parent_id and not comment.reply_to then
     return "Only the first comment of a local thread can be sent, or an answer to a comment of the pull request"
   end
+end
+
+--- What to mark a comment with that is for a review: the pull request that is
+--- shown, so that it does not end up in the review of another one.
+---@param root string
+---@return string|true
+function M.review_of(root)
+  local pull = require("commentary.state").get_pull(root)
+  return pull and pull.url or true
+end
+
+--- The staged comments for the pull request that is shown.
+---@param root string
+---@return table[] comments
+---@return integer others How many are for other pull requests
+function M.staged(root)
+  local review, others = M.review_of(root), 0
+  local comments = vim.tbl_filter(function(comment)
+    local own = comment.metadata.staged == true or review == true or comment.metadata.staged == review
+    others = others + (own and 0 or 1)
+    return own
+  end, require("commentary.state").get_staged_comments(root))
+  return comments, others
 end
 
 local function summarize(comment)
@@ -220,7 +253,7 @@ function M.finish(root)
   local pull = shown_pull(root)
   if not pull then return end
   -- Send exactly the comments that are counted here, not some that are staged later.
-  local comments = require("commentary.state").get_staged_comments(root)
+  local comments, others = M.staged(root)
 
   local function finish(outcome, body)
     vim.notify("Sending the review…")
@@ -251,23 +284,33 @@ function M.finish(root)
       local author = other_author(comment)
       if author and not vim.list_contains(authors, author) then table.insert(authors, author) end
     end
-    local prompt = string.format("Review of %s, with %s%s%s%s:", name_of(pull), plural(count, "staged comment"),
+    local prompt = string.format("Review of %s, with %s%s%s%s%s:", name_of(pull), plural(count, "staged comment"),
       #authors > 0 and " (some by " .. table.concat(authors, ", ") .. ", sent under your name)" or "",
       drafts > 0 and " and " .. plural(drafts, "draft") .. " from " .. pull.forge or "",
+      others > 0 and ", without " .. others .. " for other pull requests" or "",
       check.behind and "; it has newer commits than this one" or "")
     local choices = vim.tbl_filter(function(outcome)
       return not (outcome.verdict and check.own) and (outcome.event ~= nil or count > 0)
     end, outcomes)
+    if count > 0 then
+      table.insert(choices, { label = "Show the staged comments first", show = true })
+    end
     vim.ui.select(choices, {
       prompt = prompt,
       format_item = function(outcome) return outcome.label end,
     }, function(outcome)
       if not outcome then return end
+      if outcome.show then return require("commentary.list").list_threads("staged") end
       if not outcome.event then return finish(outcome) end
       local started = false
       local title = string.format(" %s %s: summary (C-CR to submit) ", outcome.title, name_of(pull))
       require("commentary.ui").show_comment_input(function(text)
-        if not text then return false end
+        -- Written or closed: keep it for the next time.
+        if text then
+          summaries[root] = text
+          vim.notify("The summary is kept, and the review is not submitted yet")
+        end
+      end, nil, title, summaries[root] or "", function(text)
         if started then return false, "The review is being sent already" end
         summaries[root] = text
         text = vim.trim(text)
@@ -277,7 +320,7 @@ function M.finish(root)
         started = true
         finish(outcome, text ~= "" and text or nil)
         return true
-      end, nil, title, summaries[root] or "")
+      end)
     end)
   end)
 end
@@ -297,6 +340,16 @@ end
 --- Whether comments are being fetched.
 function M.is_running()
   return next(running) ~= nil
+end
+
+--- Wait for comments that are being sent, before Neovim exits. If it takes longer,
+--- they are sent as well, but stay here until the review is finished again.
+function M.finish_sending()
+  if next(sending) then
+    vim.api.nvim_echo({ { "Sending comments…" } }, false, {})
+    vim.cmd("redraw")
+    vim.wait(20000, function() return next(sending) == nil end, 20)
+  end
 end
 
 --- Stop fetching.
