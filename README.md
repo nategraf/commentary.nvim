@@ -426,8 +426,9 @@ the shortcut (for example, `<C-d>`).
 `<C-a>` stages the marked threads or unstages them, `<C-y>` submits a comment
 alone, and `<C-e>` finishes the review. See [Pull Requests](#pull-requests).
 
-After confirmation, the picker closes and reports how many threads and comments
-were deleted, including any failures. Reopen `<leader>rl` to see what remains.
+After confirmation, a message says how many threads and comments were deleted,
+including any failures. Telescope stays open with the threads that remain, and
+closes when there are none. fzf-lua closes.
 Canceling keeps Telescope open with its selection intact; fzf-lua closes before
 confirmation. Quickfix remains navigation-only.
 

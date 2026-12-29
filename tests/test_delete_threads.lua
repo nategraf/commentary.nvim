@@ -58,25 +58,59 @@ T["confirmation cancels without closing or mutating"] = function()
     MiniTest.expect.equality(default, 2)
     return 2
   end
-  list._delete_threads({ a, a }, function() error("should remain open") end)
+  MiniTest.expect.equality(list._delete_threads({ a, a }), {})
   MiniTest.expect.equality(#state.get_comments(), 2)
 end
 
-T["Telescope deletes marked entries in preference to the cursor"] = function()
-  local a, b, kept = add_thread("A"), add_thread("B"), add_thread("Kept")
-  local old_actions, old_state = package.loaded["telescope.actions"], package.loaded["telescope.actions.state"]
-  local closed = false
-  package.loaded["telescope.actions"] = { close = function() closed = true end }
-  package.loaded["telescope.actions.state"] = {
-    get_current_picker = function() return { get_multi_selection = function() return { { value = a }, { value = b } } end } end,
-    get_selected_entry = function() return { value = kept } end,
+--- Delete in a stand-in for a Telescope picker with these threads, of which some are marked.
+---@return table picker
+local function delete_in_telescope(threads, marked)
+  local function entries_of(items)
+    return vim.tbl_map(function(item) return { value = item } end, items)
+  end
+  local picker = { finder = { results = entries_of(threads) }, closed = false, left = threads }
+  function picker.get_multi_selection() return entries_of(marked) end
+  function picker:delete_selection(callback)
+    self.left = vim.tbl_filter(function(item)
+      return not (vim.list_contains(marked, item) and callback({ value = item }))
+    end, threads)
+  end
+  local names = { "telescope.actions", "telescope.actions.state" }
+  local old = vim.tbl_map(function(name) return package.loaded[name] or false end, names)
+  package.loaded[names[1]] = { close = function() picker.closed = true end }
+  package.loaded[names[2]] = {
+    get_current_picker = function() return picker end,
+    get_selected_entry = function() return { value = threads[#threads] } end,
   }
-  vim.fn.confirm = function() return 1 end
   local ok, err = pcall(list._delete_telescope_threads, 1)
-  package.loaded["telescope.actions"], package.loaded["telescope.actions.state"] = old_actions, old_state
+  for index, name in ipairs(names) do package.loaded[name] = old[index] or nil end
   assert(ok, err)
-  MiniTest.expect.equality(closed, true)
+  return picker
+end
+
+T["Telescope deletes marked entries in preference to the cursor, and stays open"] = function()
+  local a, b, kept = add_thread("A"), add_thread("B"), add_thread("Kept")
+  vim.fn.confirm = function() return 1 end
+  local picker = delete_in_telescope({ a, b, kept }, { a, b })
+  MiniTest.expect.equality(picker.closed, false)
+  MiniTest.expect.equality(picker.left, { kept })
   MiniTest.expect.equality(#state.get_comments(), 2)
+end
+
+T["Telescope keeps threads in the list that could not be deleted"] = function()
+  local a, b = add_thread("A"), add_thread("B")
+  memory.delete = function(id)
+    if id == b.data.root_comment.id then error("test failure") end
+    return original_delete(id)
+  end
+  vim.fn.confirm = function() return 1 end
+  MiniTest.expect.equality(delete_in_telescope({ a, b }, { a, b }).left, { b })
+end
+
+T["Telescope closes when no thread is left"] = function()
+  local a, b = add_thread("A"), add_thread("B")
+  vim.fn.confirm = function() return 1 end
+  MiniTest.expect.equality(delete_in_telescope({ a, b }, { a, b }).closed, true)
 end
 
 T["fzf adapter supports duplicate rows and a configurable deletion key"] = function()

@@ -10,20 +10,23 @@ local function absolute_file(comment)
   return anchor.absolute_file(comment.file, comment.root)
 end
 
--- Shared by picker adapters; confirmation defaults to keeping the threads.
-local function delete_threads(selected, close_picker)
+--- Shared by picker adapters; confirmation defaults to keeping the threads.
+---@param selected table[] Items of the list
+---@return table[] gone Those of the items whose threads do not exist any more
+local function delete_threads(selected)
   local all = #selected
   selected = vim.tbl_filter(function(item) return not item.data.root_comment.source end, selected)
   if #selected < all then
     vim.notify("Threads of a pull request cannot be deleted here", vim.log.levels.WARN)
   end
-  local targets, seen, summaries, count = {}, {}, {}, 0
+  local targets, items, seen, summaries, count = {}, {}, {}, {}, 0
   for _, item in ipairs(selected) do
     if not seen[item.id] then
       seen[item.id] = true
       local root = item.data.root_comment
       table.insert(targets, { id = root.thread_id or item.id, root = root.root,
         seen = vim.list_extend({ root }, item.data.replies or {}) })
+      items[targets[#targets]] = item
       count = count + 1 + #(item.data.replies or {})
       if #summaries < 5 then
         local text = (root.comment:match("^[^\n]*") or ""):sub(1, 80)
@@ -32,7 +35,7 @@ local function delete_threads(selected, close_picker)
     end
   end
   if #targets == 0 then
-    return
+    return {}
   end
   if #targets > #summaries then
     table.insert(summaries, string.format("... and %d more threads", #targets - #summaries))
@@ -40,10 +43,7 @@ local function delete_threads(selected, close_picker)
   local prompt = string.format("Delete %d thread(s), containing %d comment(s)?\n%s",
     #targets, count, table.concat(summaries, "\n"))
   if vim.fn.confirm(prompt, "&Delete\n&Cancel", 2) ~= 1 then
-    return
-  end
-  if close_picker then
-    close_picker()
+    return {}
   end
   local result = state.delete_threads(targets)
   local message = string.format("Deleted %d thread(s), %d comment(s)", result.threads, result.comments)
@@ -51,6 +51,7 @@ local function delete_threads(selected, close_picker)
     message = message .. "\n" .. table.concat(result.failures, "\n")
   end
   vim.notify(message, #result.failures > 0 and vim.log.levels.ERROR or vim.log.levels.INFO)
+  return vim.tbl_map(function(target) return items[target] end, result.gone)
 end
 
 --- The marked threads in the Telescope list, or else the selected one.
@@ -63,10 +64,16 @@ local function telescope_selection(prompt_bufnr)
   return vim.tbl_map(function(entry) return entry.value end, entries)
 end
 
+--- Delete threads in the Telescope list, which stays open while it has others.
 local function delete_telescope_threads(prompt_bufnr)
-  delete_threads(telescope_selection(prompt_bufnr), function()
+  local gone = delete_threads(telescope_selection(prompt_bufnr))
+  if #gone == 0 then return end
+  local picker = require("telescope.actions.state").get_current_picker(prompt_bufnr)
+  if #picker.finder.results <= #gone then
     require("telescope.actions").close(prompt_bufnr)
-  end)
+    return
+  end
+  picker:delete_selection(function(entry) return vim.list_contains(gone, entry.value) end)
 end
 
 --- The comment that the keys for sending are about, if that is clear: the first one

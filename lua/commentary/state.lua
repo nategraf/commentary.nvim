@@ -743,13 +743,15 @@ end
 --- agreed to delete
 function M.delete_threads(targets)
   local threads = reload_threads()
-  local result = { threads = 0, comments = 0, failures = {} }
+  -- `gone` has the targets that do not exist any more.
+  local result = { threads = 0, comments = 0, failures = {}, gone = {} }
   local seen, removed, changed = {}, {}, {}
   for _, target in ipairs(targets) do
     local id = type(target) == "table" and target.id or target
     local data = find_thread(threads, id, type(target) == "table" and target.root or nil)
     if not data then
       table.insert(result.failures, id .. ": thread no longer exists")
+      table.insert(result.gone, target)
     elseif not seen[data] then
       seen[data] = true
       local space = workspace_for_change(data.root_comment.root)
@@ -761,6 +763,7 @@ function M.delete_threads(targets)
       local ok, deleted, reason = pcall(space.storage.delete, data.root_comment.id, seen_comments)
       if ok and deleted then
         result.threads = result.threads + 1
+        table.insert(result.gone, target)
         table.insert(removed, data.root_comment)
         vim.list_extend(removed, data.replies)
       else
