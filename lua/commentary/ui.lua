@@ -173,7 +173,10 @@ local function configured_key(action)
   end
 end
 
-local function setup_comment_actions(buf, comment_by_line)
+---@param buf integer
+---@param comment_by_line table<integer, table>
+---@param redraw fun()? Shows the comments again after staging. Without it, the window closes for that too.
+local function setup_comment_actions(buf, comment_by_line, redraw)
   vim.b[buf].commentary_comments = vim.tbl_map(function(comment)
     return { id = comment.id, root = comment.root }
   end, comment_by_line)
@@ -212,6 +215,11 @@ local function setup_comment_actions(buf, comment_by_line)
           return
         end
 
+        if action == "stage_comment" and redraw then
+          require("commentary").stage_comment(comment)
+          redraw()
+          return
+        end
         close_window(buf)
         require("commentary")[method](comment)
       end, {
@@ -883,7 +891,16 @@ function M.show_comment_list(comments, opts)
   vim.api.nvim_win_set_option(win, "wrap", true)
   vim.api.nvim_win_set_option(win, "linebreak", true)
   enable_wrapped_navigation(buf)
-  setup_comment_actions(buf, comment_by_line)
+  setup_comment_actions(buf, comment_by_line, function()
+    for _, comment in ipairs(comments) do
+      local current = require("commentary.state").get_comment(comment.id, comment.root)
+      comment.metadata = current and current.metadata
+    end
+    -- This only changes the headings, so the lines stay where they are.
+    vim.bo[buf].modifiable = true
+    vim.api.nvim_buf_set_lines(buf, 0, -1, false, (require("commentary.formatter").format_view(comments)))
+    vim.bo[buf].modifiable = false
+  end)
   setup_file_navigation(buf)
   dedicate(win)
 

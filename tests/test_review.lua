@@ -480,6 +480,47 @@ T["comments that GitHub does not show at once are waited for"] = function()
   eq(vim.tbl_count(require("commentary.thread").build_thread_tree(state.get_comments())), 2)
 end
 
+T["staging in the thread window shows it there"] = function()
+  add(12, 12, "Look", false)
+  vim.api.nvim_win_set_cursor(0, { 12, 0 })
+  commentary.show_comment_at_cursor()
+  local window = vim.api.nvim_get_current_win()
+  match(vim.fn.getline(1), "^### " .. vim.env.USER .. " %- ")
+  vim.fn.maparg("<leader>ra", "n", false, true).callback()
+  eq(vim.api.nvim_get_current_win(), window)
+  match(vim.fn.getline(1), "%(staged%)")
+  eq(#state.get_staged_comments(project), 1)
+  vim.fn.maparg("<leader>ra", "n", false, true).callback()
+  eq(vim.fn.getline(1):find("staged"), nil)
+end
+
+T["a comment on an old version goes to the same line of the file"] = function()
+  -- What Fugitive does for the left side of a diff
+  local real = project .. "/file.txt"
+  vim.cmd("function! FugitiveReal(...) abort\nreturn " .. vim.fn.string(real) .. "\nendfunction")
+  local old = vim.fn.systemlist({ "git", "-C", project, "show", base .. ":file.txt" })
+  vim.cmd("enew")
+  vim.api.nvim_buf_set_name(0, "fugitive://" .. project .. "/.git//" .. base .. "/file.txt")
+  table.insert(old, 1, "removed since")
+  vim.api.nvim_buf_set_lines(0, 0, -1, false, old)
+  vim.bo.buftype = "nowrite"
+  local opened = 0
+  ui.show_comment_input = function(callback) opened = opened + 1 return callback("From the left") end
+  for _, line in ipairs({ 1, 11 }) do
+    vim.api.nvim_win_set_cursor(0, { line, 0 })
+    commentary.add_comment()
+  end
+  eq(opened, 0)
+  eq(said("These lines changed since this version"), true)
+  vim.api.nvim_win_set_cursor(0, { 14, 0 })
+  commentary.add_comment()
+  sync()
+  local comment = vim.iter(state.get_comments()):find(function(item) return not item.source end)
+  eq({ comment.file, comment.line_start, comment.anchor.base_line_start }, { "file.txt", 13, 13 })
+  eq(comment.anchor.before, { "new 10", "new 11", "line 12" })
+  vim.cmd("delfunction FugitiveReal")
+end
+
 T["the choices fit the review"] = function()
   eq(finish("nothing"), { "Comment, without a verdict", "Approve", "Request changes" })
   finish("Request changes", " ")

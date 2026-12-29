@@ -42,12 +42,60 @@ local function ask(data, context, title, on_close)
   end, context, title)
 end
 
+--- The file in the work tree that a buffer of Fugitive has an older version of, such
+--- as the left side of a diff. Other buffers are their own.
+---@param bufnr integer
+---@return integer? bufnr
+local function work_tree_buffer(bufnr)
+  local name = vim.api.nvim_buf_get_name(bufnr)
+  if not name:match("^fugitive:") or vim.fn.exists("*FugitiveReal") == 0 then
+    return bufnr
+  end
+  local path = vim.fn.FugitiveReal(name)
+  if path == "" or path == name or vim.fn.filereadable(path) == 0 then
+    vim.notify("This file is not in the work tree any more, so it cannot be commented on", vim.log.levels.WARN)
+    return nil
+  end
+  local real = vim.fn.bufadd(path)
+  vim.fn.bufload(real)
+  return real
+end
+
+--- The lines of the work tree that a selection is about.
+---@param context table From get_selection_context()
+---@return table? context Nil if they are not there any more
+local function in_work_tree(context)
+  local bufnr = work_tree_buffer(context.bufnr)
+  if not bufnr or bufnr == context.bufnr then
+    return bufnr and context
+  end
+  local lines = vim.api.nvim_buf_get_lines(bufnr, 0, -1, false)
+  local place = anchor._diff_projection({ base_line_start = context.line_start, base_line_end = context.line_end },
+    table.concat(vim.api.nvim_buf_get_lines(context.bufnr, 0, -1, false), "\n"), table.concat(lines, "\n"))
+  if not place or place.status ~= "attached" then
+    vim.notify("These lines changed since this version. Comment on the new version, beside them", vim.log.levels.WARN)
+    return nil
+  end
+  local root = require("commentary.workspace").root_for_buffer(bufnr)
+  return vim.tbl_extend("force", context, {
+    bufnr = bufnr,
+    root = root,
+    file = utils.normalize_path(vim.api.nvim_buf_get_name(bufnr), root),
+    line_start = place.line_start,
+    line_end = place.line_end,
+    before_lines = vim.list_slice(lines, math.max(1, place.line_start - #context.before_lines), place.line_start - 1),
+    after_lines = vim.list_slice(lines, place.line_end + 1, place.line_end + #context.after_lines),
+  })
+end
+
 --- Add a comment at the current location
 ---@param context_lines number? Number of context lines
 function M.add(context_lines)
   -- Get the current selection context
   local context = utils.get_selection_context(context_lines)
   local bufnr = context.bufnr
+  local target = in_work_tree(context)
+  if not target then return end
 
   -- Highlight the context range (always highlight at least the current line/selection)
   vim.api.nvim_buf_clear_namespace(bufnr, ns_context, 0, -1)
@@ -56,12 +104,12 @@ function M.add(context_lines)
   end
 
   ask({
-    file = context.file,
-    root = context.root,
-    line_start = context.line_start,
-    line_end = context.line_end,
-    context_lines = context.lines,
-    anchor = anchor.capture(context),
+    file = target.file,
+    root = target.root,
+    line_start = target.line_start,
+    line_end = target.line_end,
+    context_lines = target.lines,
+    anchor = anchor.capture(target),
   }, context, nil, function()
     if vim.api.nvim_buf_is_valid(bufnr) then
       vim.api.nvim_buf_clear_namespace(bufnr, ns_context, 0, -1)
@@ -71,7 +119,8 @@ end
 
 --- Add a comment on the current file as a whole
 function M.add_to_file()
-  local bufnr = vim.api.nvim_get_current_buf()
+  local bufnr = work_tree_buffer(vim.api.nvim_get_current_buf())
+  if not bufnr then return end
   local name = vim.api.nvim_buf_get_name(bufnr)
   if name == "" or vim.bo[bufnr].buftype ~= "" then
     vim.notify("This buffer is not a file", vim.log.levels.WARN)
@@ -268,7 +317,8 @@ add_virtual_text = function(bufnr, comments, win)
 
     if thread_count > 1 then
       -- Multiple threads on same line
-      text = config.prefix .. string.format("(%d threads)", thread_count)
+      local staged = vim.iter(line_threads):any(function(_, entries) return vim.iter(entries):any(utils.is_staged) end)
+      text = config.prefix .. string.format("(%d threads%s)", thread_count, staged and ", staged" or "")
     else
       -- Single thread - find the latest comment
       local _, thread_comments = next(line_threads)
@@ -288,7 +338,8 @@ add_virtual_text = function(bufnr, comments, win)
       if utils.is_file_comment(latest_comment) then
         first_line = "File: " .. first_line
       end
-      text = config.prefix .. first_line
+      local staged = vim.iter(thread_comments):any(utils.is_staged)
+      text = config.prefix .. first_line .. (staged and " (staged)" or "")
     end
 
     -- Ensure buffer is loaded and line is valid

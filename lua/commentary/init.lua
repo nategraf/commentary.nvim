@@ -472,24 +472,13 @@ function M.show_comment_at_cursor(split)
     local thread_list = {}
     for key, thread in pairs(threads) do
       local thread_comments = state.get_thread_comments(thread[1].thread_id, thread[1].root)
-      local preview = ""
-      if #thread_comments > 0 then
-        preview = thread_comments[1].comment:sub(1, 50)
-        if #thread_comments[1].comment > 50 then
-          preview = preview .. "..."
-        end
-      end
-
-      table.insert(thread_list, {
-        id = key,
-        display = string.format("%s (%d comments)", preview, #thread_comments),
-        comments = thread_comments,
-      })
+      table.insert(thread_list, { id = key, display = utils.thread_label(thread_comments), comments = thread_comments })
     end
 
-    -- Sort by thread ID for consistent ordering
+    -- The oldest first, in an order that stays the same
     table.sort(thread_list, function(a, b)
-      return a.id < b.id
+      local first, second = a.comments[1].timestamp or 0, b.comments[1].timestamp or 0
+      return first < second or (first == second and a.id < b.id)
     end)
 
     -- Show selection UI
@@ -647,14 +636,8 @@ function M.reply_to_comment_at_cursor()
     -- Create thread selection items
     local thread_items = {}
     for _, thread in pairs(threads) do
-      -- Always use the first comment (oldest) for preview
-      local first_comment = thread.comments[1]
-      local preview = first_comment.comment:sub(1, 50)
-      if #first_comment.comment > 50 then
-        preview = preview .. "..."
-      end
       local item = {
-        display = string.format("%d. %s (%d comments)", #thread_items + 1, preview, #thread.comments),
+        display = string.format("%d. %s", #thread_items + 1, utils.thread_label(thread.comments)),
         thread = thread,
       }
       table.insert(thread_items, item)

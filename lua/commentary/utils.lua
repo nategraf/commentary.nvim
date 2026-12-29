@@ -105,6 +105,24 @@ function M.location(comment)
   return M.display_file(comment) .. ":" .. M.line_label(comment)
 end
 
+--- One line that stands for a thread where the user chooses one.
+---@param comments table[]
+---@return string
+function M.thread_label(comments)
+  local first, staged = comments[1], vim.iter(comments):any(M.is_staged)
+  for _, comment in ipairs(comments) do
+    if not comment.parent_id then first = comment end
+  end
+  local text = first.comment:match("^[^\n]*")
+  if vim.fn.strchars(text) > 50 then
+    text = vim.fn.strcharpart(text, 0, 49) .. "…"
+  end
+  local replies = #comments - 1
+  return string.format("%s: %s%s", M.author_label(first), text, replies > 0
+    and string.format(" (%d %s%s)", replies, replies == 1 and "reply" or "replies",
+      staged and not M.is_staged(first) and ", staged" or "") or "")
+end
+
 --- Get visual selection range
 --- Based on the context.lua implementation
 ---@return number start_line
