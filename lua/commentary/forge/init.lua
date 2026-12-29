@@ -180,6 +180,12 @@ local function send(root, pull, comments, request, callback)
     }
   end, comments)
   run(root, request, function(result)
+    if #(result.problems or {}) > 1 then
+      vim.fn.setqflist({}, " ", { title = "Comments that cannot be sent", items = vim.tbl_map(function(problem)
+        local comment = by_id[problem.id]
+        return { filename = comment.root .. "/" .. comment.file, lnum = comment.line_start or 1, text = problem.reason }
+      end, result.problems) })
+    end
     local problems = vim.tbl_map(function(problem)
       return summarize(by_id[problem.id]) .. "\n  " .. problem.reason
     end, result.problems or {})
@@ -194,7 +200,12 @@ local function send(root, pull, comments, request, callback)
       end
     end
     state.request_sync()
-    callback(result, #problems > 0 and table.concat(problems, "\n") or nil)
+    local count = #problems
+    if count > 5 then
+      problems = vim.list_extend(vim.list_slice(problems, 1, 5), { string.format("… and %d more", count - 5) })
+    end
+    if count > 1 then table.insert(problems, "They are in the quickfix list") end
+    callback(result, count > 0 and table.concat(problems, "\n") or nil)
   end)
 end
 

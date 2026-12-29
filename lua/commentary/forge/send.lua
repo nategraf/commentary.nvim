@@ -148,11 +148,14 @@ local function prepare(root, provider, remote, pull, commit, comments)
 
   -- Finding renames compares all changed files, so only for files that are new.
   local renames
+  local known = {}
   local function ranges_of(path)
+    if known[path] then return known[path].ranges end
     if not renames and not sync.git(root, { "cat-file", "-e", base .. ":" .. path }) then
       renames = find_renames(root, base, commit)
     end
-    return changed_ranges(root, base, commit, path, renames or {})
+    known[path] = { ranges = changed_ranges(root, base, commit, path, renames or {}) }
+    return known[path].ranges
   end
 
   local items, problems = {}, {}

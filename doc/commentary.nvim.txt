@@ -204,8 +204,10 @@ comments, and appears in the thread only here, until you send it. The preview,
 copy and clear commands leave out what is from GitHub.
 
 The comments are shown as long as the commit, or one below your local commits,
-is checked out. They are fetched again in the background after some time, see
-|commentary-forge.refresh_seconds|, with a message if there are new ones.
+is checked out, also if the pull request is rewritten later; a message tells
+that its commits changed. They are fetched again in the background after some
+time, see |commentary-forge.refresh_seconds|, with a message if there are new
+ones.
 
 They are kept in the directory `commentary` in the Git directory. You can
 always delete the files there; to stop showing a pull request, delete its file
@@ -223,6 +225,10 @@ comments in one of two ways:
   finish the review on the website.
 - Submit one comment alone with <Leader>ru.
 
+Only the submit key of the summary window, <C-CR>, submits the review. `:w`
+keeps the summary for the next time, until you exit Neovim. `:CommentaryList
+staged` shows what is staged.
+
 You can send the first comment of a local thread, and your answers to comments
 on GitHub. The local replies to a comment are not sent with it. They stay
 here, below the comment.
@@ -235,6 +241,9 @@ Comments go to the lines of the checked out commit, or of the nearest one
 below that is in the pull request. If one cannot be placed there, for example
 because its lines are not committed or far from any change, nothing is sent,
 and a message tells which and why.
+
+A comment is staged for the pull request that is shown at that time, and left
+out of the reviews of others.
 
 GitHub allows each user one unfinished review of a pull request. If you have
 one, staged comments are added to it, and finishing sends its drafts too; you
@@ -359,7 +368,8 @@ COMMANDS                                                 *commentary-commands*
                                                              *:CommentaryList*
 :CommentaryList [{sort}]
                         List all threads. {sort} is "activity" or "file"; the
-                        default is `integrations.thread_sort`.
+                        default is `integrations.thread_sort`. "staged" only
+                        lists threads with a staged comment.
 
                                                             *:CommentaryFetch*
 :CommentaryFetch [{pull}]

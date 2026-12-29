@@ -467,7 +467,8 @@ from a fork; or name one, as in `:CommentaryFetch 123`. It needs
 
 To send comments, stage them with `<leader>ra` and finish the review with
 `<leader>rv`: comment, approve, request changes, or send them as drafts to finish on
-the website. `<leader>ru` submits one comment alone. Local replies to a comment are
+the website. Only `<C-CR>` in the summary window submits it. `<leader>ru` submits one
+comment alone. Local replies to a comment are
 not sent with it. Once sent, a comment belongs to GitHub and cannot be changed here.
 `:help commentary-submit` has the details.
 

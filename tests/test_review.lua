@@ -271,6 +271,7 @@ T["comments that cannot be placed stop the review, and nothing is sent"] = funct
   eq({ said("file.txt:25: Far away\n  it has to start and end within 3 lines of a change"), said("On new text\n  its lines are not like that") },
     { true, true })
   eq(#state.get_staged_comments(project), 3)
+  eq(vim.tbl_map(function(item) return item.lnum end, vim.fn.getqflist()), { 25, 10 })
 end
 
 T["lines are those of the reviewed commit"] = function()
@@ -382,9 +383,11 @@ T["comments go where the pull request changed something, by the rules of the for
   messages = {}
   finish("Comment")
   eq(change_names(), {})
-  local problems = vim.iter(messages):find(function(message) return message:find("Nothing was sent", 1, true) end)
+  eq({ said("Nothing was sent"), said("… and 1 more") }, { true, true })
   for _, place in ipairs(places) do
-    local refused = problems:find(": " .. table.concat(place, " ", 1, 3) .. "\n", 1, true) ~= nil
+    local refused = vim.iter(vim.fn.getqflist()):any(function(item)
+      return item.lnum == place[2] and vim.endswith(vim.api.nvim_buf_get_name(item.bufnr), "/" .. place[1])
+    end)
     eq({ place, refused }, { place, not place[4] })
   end
 end
