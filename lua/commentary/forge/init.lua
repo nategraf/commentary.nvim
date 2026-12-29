@@ -12,6 +12,7 @@ local running_quietly = {} ---@type table<string, boolean> Whether the user did 
 local sending = {} ---@type table<string, boolean> Whether it changes something on the forge
 local queue = {} ---@type table<string, function[]> What to do after that, by project
 local summaries = {} ---@type table<string, string> Those of reviews that are not submitted yet, by project
+local foreseen = {} ---@type table<string, table[]> Comments to look at in M.foresee(), by project
 local tried = {} ---@type table<string, integer> When a cached pull request was last fetched again
 
 local function plural(count, word)
@@ -34,7 +35,27 @@ function M.parse_number(text)
   return tonumber(text:match("^#?(%d+)$") or text:match("^https?://[^/]+/[^/]+/[^/]+/pull/(%d+)"))
 end
 
---- Run the background process. There is one at a time for each project.
+--- Start the background process.
+---@param root string
+---@param request table
+---@param timeout integer
+---@param on_exit fun(process: vim.SystemCompleted)
+---@return vim.SystemObj? process Nil if it did not start; on_exit() is called then too
+local function start(root, request, timeout, on_exit)
+  local ok, process = pcall(vim.system, { vim.v.progpath, "--headless", "--noplugin", "-u", "NONE", "-n", "-i", "NONE",
+    "-l", runtime .. "/lua/commentary/worker.lua" }, {
+    stdin = vim.json.encode(vim.tbl_extend("force", {
+      runtime = runtime, cwd = vim.fn.getcwd(), config = vim.empty_dict(), buffers = {}, root = root,
+    }, request)),
+    text = true,
+    timeout = timeout,
+  }, on_exit)
+  if ok then return process end
+  on_exit({ code = -1, signal = 0, stderr = tostring(process) })
+end
+
+--- Run the background process for something that uses the network. There is one at a
+--- time for each project.
 ---@param root string
 ---@param request table
 ---@param callback fun(result: table) With `error` if it failed
@@ -50,19 +71,10 @@ local function run(root, request, callback)
     local next_run = not running[root] and table.remove(queue[root] or {}, 1)
     if next_run then next_run() end
   end)
-  local ok, process = pcall(vim.system, { vim.v.progpath, "--headless", "--noplugin", "-u", "NONE", "-n", "-i", "NONE",
-    "-l", runtime .. "/lua/commentary/worker.lua" }, {
-    stdin = vim.json.encode(vim.tbl_extend("force", {
-      runtime = runtime, cwd = vim.fn.getcwd(), config = vim.empty_dict(), buffers = {}, root = root,
-    }, request)),
-    text = true,
-    timeout = 180000,
-  }, on_exit)
-  if ok then
+  local process = start(root, request, 180000, on_exit)
+  if process then
     running[root], running_quietly[root] = process, request.again
     sending[root] = request.mode ~= nil and request.mode ~= "check" or nil
-  else
-    on_exit({ code = -1, stderr = tostring(process) })
   end
 end
 
@@ -150,6 +162,56 @@ local function other_author(comment)
   return author and author ~= vim.fn.expand("$USER") and author or nil
 end
 
+--- What the background process needs to know about comments.
+local function describe_comments(comments)
+  return vim.tbl_map(function(comment)
+    return {
+      id = comment.id,
+      text = comment.comment,
+      timestamp = comment.timestamp,
+      file = comment.file,
+      scope = comment.scope,
+      anchor = type(comment.anchor) == "table" and comment.anchor or nil,
+      reply_to = comment.reply_to,
+      -- An answer to a thread that is not shown
+      lost = not comment.reply_to and (comment.metadata or {}).reply_to and true or nil,
+    }
+  end, comments)
+end
+
+--- Warn if a comment that was just staged could not be sent like that. This happens
+--- in the background, for all that are staged at once.
+---@param comment table
+function M.foresee(comment)
+  local root = comment.root
+  if foreseen[root] then
+    table.insert(foreseen[root], comment)
+    return
+  end
+  foreseen[root] = { comment }
+  vim.schedule(function()
+    local comments = foreseen[root] or {}
+    foreseen[root] = nil
+    local state = require("commentary.state")
+    local pull = state.get_pull(root)
+    if not pull or #comments == 0 then return end
+    start(root, { operation = "foresee", path = pull.path, comments = describe_comments(comments) }, 10000,
+      vim.schedule_wrap(function(process)
+        local ok, result = pcall(vim.json.decode, process.stdout or "")
+        local lines = {}
+        for _, problem in ipairs(ok and type(result) == "table" and result.problems or {}) do
+          local current = state.get_comment(problem.id, root)
+          if current and require("commentary.utils").is_staged(current) then
+            table.insert(lines, summarize(current) .. "\n  " .. problem.reason)
+          end
+        end
+        if #lines > 0 then
+          vim.notify("Staged, but this cannot be sent as it is:\n" .. table.concat(lines, "\n"), vim.log.levels.WARN)
+        end
+      end))
+  end)
+end
+
 --- Send comments, or find out what sending them would do.
 ---@param root string
 ---@param pull CommentaryForgePull
@@ -165,26 +227,18 @@ local function send(root, pull, comments, request, callback)
   end
   local by_id = {}
   request = vim.tbl_extend("force", request, { operation = "send", number = pull.number })
-  request.comments = vim.tbl_map(function(comment)
-    by_id[comment.id] = comment
-    return {
-      id = comment.id,
-      text = comment.comment,
-      timestamp = comment.timestamp,
-      file = comment.file,
-      scope = comment.scope,
-      anchor = type(comment.anchor) == "table" and comment.anchor or nil,
-      reply_to = comment.reply_to,
-      -- An answer to a thread that is not shown
-      lost = not comment.reply_to and (comment.metadata or {}).reply_to and true or nil,
-    }
-  end, comments)
+  for _, comment in ipairs(comments) do by_id[comment.id] = comment end
+  request.comments = describe_comments(comments)
   run(root, request, function(result)
     if #(result.problems or {}) > 1 then
-      vim.fn.setqflist({}, " ", { title = "Comments that cannot be sent", items = vim.tbl_map(function(problem)
+      local items = vim.tbl_map(function(problem)
         local comment = by_id[problem.id]
         return { filename = comment.root .. "/" .. comment.file, lnum = comment.line_start or 1, text = problem.reason }
-      end, result.problems) })
+      end, result.problems)
+      table.sort(items, function(a, b)
+        return a.filename < b.filename or (a.filename == b.filename and a.lnum < b.lnum)
+      end)
+      vim.fn.setqflist({}, " ", { title = "Comments that cannot be sent", items = items })
     end
     local problems = vim.tbl_map(function(problem)
       return summarize(by_id[problem.id]) .. "\n  " .. problem.reason
@@ -366,7 +420,7 @@ end
 --- Stop fetching.
 function M.cancel()
   for _, process in pairs(running) do process:kill("sigterm") end
-  tried, queue, summaries = {}, {}, {}
+  tried, queue, summaries, foreseen = {}, {}, {}, {}
 end
 
 return M

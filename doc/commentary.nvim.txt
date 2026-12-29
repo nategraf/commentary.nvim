@@ -242,6 +242,8 @@ below that is in the pull request. If one cannot be placed there, for example
 because its lines are not committed or far from any change, nothing is sent,
 and a message tells which and why.
 
+Staging already warns about that, by what was fetched last.
+
 A comment is staged for the pull request that is shown at that time, and left
 out of the reviews of others.
 

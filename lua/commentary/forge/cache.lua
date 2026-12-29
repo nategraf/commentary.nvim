@@ -136,6 +136,11 @@ function M.select(root)
   end
 end
 
+--- Read a cached pull request.
+---@param path string From the `path` of a header
+---@return CommentaryForgePull? header Without threads
+M.read = read_header
+
 --- Read the threads of a pull request.
 ---@param header CommentaryForgePull From select()
 ---@return table[]

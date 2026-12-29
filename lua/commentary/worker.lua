@@ -19,9 +19,11 @@ if request.operation == "candidates" then
   io.stdout:write(vim.json.encode(require("commentary.candidate-search").search(request.comment, request.cwd)))
   return
 end
-if request.operation == "fetch" or request.operation == "send" then
+if request.operation == "fetch" or request.operation == "send" or request.operation == "foresee" then
   local ok, result
-  if request.operation == "send" then
+  if request.operation == "foresee" then
+    ok, result = pcall(require("commentary.forge.send").foresee, request)
+  elseif request.operation == "send" then
     ok, result = pcall(require("commentary.forge.send").send, request)
   else
     ok, result = pcall(require("commentary.forge.sync").fetch, request.root, request.number, request.again)

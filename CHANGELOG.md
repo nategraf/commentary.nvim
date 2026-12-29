@@ -10,6 +10,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Added
 - `:CommentaryFetch` or `<leader>rg` shows the review comments of a pull request on GitHub with the others. They follow their code, and are fetched again in the background. They can be answered locally.
 - Comments can be sent to the pull request: `:CommentaryStage` (`<leader>ra`) marks them for a review, `:CommentaryFinish` (`<leader>rv`) submits it or leaves it as drafts, and `:CommentarySubmit` (`<leader>ru`) sends one alone. The list has `<C-a>`, `<C-e>` and `<C-y>` for this.
+- Staging a comment warns if it could not be sent, for example because it is too far from a change.
 - `:CommentaryList staged` lists only threads with staged comments.
 - A comment on the left side of a Fugitive diff goes to the same line of the file in the work tree. If that line changed, a message says so.
 - Where you choose one of several threads, the author, the number of replies and what is staged are shown.

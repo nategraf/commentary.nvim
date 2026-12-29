@@ -116,12 +116,14 @@ end
 --- The commit that is reviewed: the checked out one, or the nearest one below local
 --- commits. An unfinished review is about the newest commit, or cannot be used.
 local function reviewed_commit(root, pull)
-  for _, commit in ipairs(pull.review and {} or vim.list_extend({ cache.head(root) }, cache.commits(root))) do
-    if commit == pull.head or vim.list_contains(pull.commits, commit) then
-      return commit
-    end
+  local function first_in_pull(commits)
+    return vim.iter(commits):find(function(commit)
+      return commit == pull.head or vim.list_contains(pull.commits, commit)
+    end)
   end
-  return pull.head
+  if pull.review then return pull.head end
+  local below = sync.git(root, { "rev-list", "--first-parent", "--max-count=50", "HEAD" }) or ""
+  return first_in_pull(vim.split(below, "\n", { trimempty = true })) or pull.head
 end
 
 --- Turn the comments of the editor into what the forge needs.
@@ -199,6 +201,21 @@ local function prepare(root, provider, remote, pull, commit, comments)
     end
   end
   return items, problems
+end
+
+--- Why comments could not be sent, as far as the last fetch and this clone tell.
+--- This does not use the network.
+---@param request table From commentary.forge: `root`, `path` of the cached pull request, and `comments`
+---@return table result Only `problems`
+function M.foresee(request)
+  local pull = cache.read(request.path)
+  -- Those that were cached by older versions do not tell what they are based on.
+  if not pull or not pull.base then return { problems = {} } end
+  pull.threads = cache.threads(pull)
+  local provider, _, remote = sync.require_repository(request.root)
+  local commit = reviewed_commit(request.root, pull)
+  local _, problems = prepare(request.root, provider, remote, pull, commit, request.comments)
+  return { problems = problems }
 end
 
 ---@param request table From commentary.forge: `root`, `number`, `comments`, and

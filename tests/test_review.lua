@@ -271,7 +271,17 @@ T["comments that cannot be placed stop the review, and nothing is sent"] = funct
   eq({ said("file.txt:25: Far away\n  it has to start and end within 3 lines of a change"), said("On new text\n  its lines are not like that") },
     { true, true })
   eq(#state.get_staged_comments(project), 3)
-  eq(vim.tbl_map(function(item) return item.lnum end, vim.fn.getqflist()), { 25, 10 })
+  eq(vim.tbl_map(function(item) return item.lnum end, vim.fn.getqflist()), { 10, 25 })
+end
+
+T["staging warns about a comment that cannot be sent, without the network"] = function()
+  vim.fn.delete(directory .. "/bin/gh")
+  add(12, 12, "Near")
+  add(25, 25, "Far away")
+  wait(function() return said("cannot be sent") end)
+  eq(messages[#messages], "Staged, but this cannot be sent as it is:\nfile.txt:25: Far away\n"
+    .. "  it has to start and end within 3 lines of a change of the pull request")
+  eq(#state.get_staged_comments(project), 2)
 end
 
 T["lines are those of the reviewed commit"] = function()

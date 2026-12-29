@@ -772,6 +772,7 @@ function M.stage_comment(comment_data)
   if ok then
     vim.notify(string.format("%s; %d in the review", staged and "Staged" or "Unstaged",
       #forge.staged(comment_data.root)))
+    if staged then forge.foresee(comment_data) end
   else
     vim.notify("The comment was not changed: " .. edits.explain(reason), vim.log.levels.ERROR)
   end
