@@ -536,31 +536,18 @@ T["staging in the thread window shows it there"] = function()
   eq(vim.fn.getline(1):find("staged"), nil)
 end
 
-T["a comment on an old version goes to the same line of the file"] = function()
-  -- What Fugitive does for the left side of a diff
-  local real = project .. "/file.txt"
-  vim.cmd("function! FugitiveReal(...) abort\nreturn " .. vim.fn.string(real) .. "\nendfunction")
-  local old = vim.fn.systemlist({ "git", "-C", project, "show", base .. ":file.txt" })
+T["an old version of a file cannot have comments"] = function()
+  -- The left side of a diff by Fugitive
   vim.cmd("enew")
   vim.api.nvim_buf_set_name(0, "fugitive://" .. project .. "/.git//" .. base .. "/file.txt")
-  table.insert(old, 1, "removed since")
-  vim.api.nvim_buf_set_lines(0, 0, -1, false, old)
+  vim.api.nvim_buf_set_lines(0, 0, -1, false, { "line 1", "line 2" })
   vim.bo.buftype = "nowrite"
-  local opened = 0
-  ui.show_comment_input = function(callback) opened = opened + 1 return callback("From the left") end
-  for _, line in ipairs({ 1, 11 }) do
-    vim.api.nvim_win_set_cursor(0, { line, 0 })
-    commentary.add_comment()
+  for _, add_one in ipairs({ commentary.add_comment, commentary.add_file_comment }) do
+    messages = {}
+    ui.show_comment_input = function() error("should not ask") end
+    add_one()
+    eq(said("Comment on the file, such as the right side"), true)
   end
-  eq(opened, 0)
-  eq(said("These lines changed since this version"), true)
-  vim.api.nvim_win_set_cursor(0, { 14, 0 })
-  commentary.add_comment()
-  sync()
-  local comment = vim.iter(state.get_comments()):find(function(item) return not item.source end)
-  eq({ comment.file, comment.line_start, comment.anchor.base_line_start }, { "file.txt", 13, 13 })
-  eq(comment.anchor.before, { "new 10", "new 11", "line 12" })
-  vim.cmd("delfunction FugitiveReal")
 end
 
 T["the choices fit the review"] = function()
