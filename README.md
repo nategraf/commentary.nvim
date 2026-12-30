@@ -461,9 +461,9 @@ from a fork; or name one, as in `:CommentaryFetch 123`. It needs
   removed lines, are only in the list.
 - Comments from GitHub cannot be changed here. Replies to them are stored with
   your own comments until you send them.
-- The threads are cached in the Git directory (`.git/commentary/`), a file for each
-  pull request, and fetched again in the background when they are older than
-  `forge.refresh_seconds`. The files can always be deleted.
+- The threads are cached in `.commentary/remote/`, a file for each pull request, and
+  fetched again in the background when they are older than `forge.refresh_seconds`.
+  Git ignores that folder, and it can always be deleted. Each worktree has its own.
 - Fetching and placing happens in a background process, so the editor never waits.
 
 To send comments, stage them with `<leader>ra` and finish the review with

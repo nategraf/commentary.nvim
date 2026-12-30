@@ -46,6 +46,7 @@ local function start(root, request, timeout, on_exit)
     "-l", runtime .. "/lua/commentary/worker.lua" }, {
     stdin = vim.json.encode(vim.tbl_extend("force", {
       runtime = runtime, cwd = vim.fn.getcwd(), config = vim.empty_dict(), buffers = {}, root = root,
+      cache = require("commentary.workspace").remote_directory(root),
     }, request)),
     text = true,
     timeout = timeout,

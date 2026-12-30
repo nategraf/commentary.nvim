@@ -1,7 +1,7 @@
 --- GitHub, through its command line program `gh`, which has the user's login.
 --- It waits for the answers, so it runs in the background process (see
 --- commentary.forge.sync). Only the functions for sending change something there.
-local M = { name = "GitHub" }
+local M = { name = "GitHub", select = require("commentary.forge.commits").select }
 
 ---@class CommentaryForgeRepository
 ---@field owner string

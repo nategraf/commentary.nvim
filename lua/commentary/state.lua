@@ -421,6 +421,7 @@ function M.request_sync(callback, options)
       comments = comments,
       versions = vim.tbl_map(function(thread) return thread.version end, threads),
       evidence = space.evidence,
+      cache = workspace.remote_directory(space.root),
       remote_version = space.remote and space.remote.version,
     })
   end

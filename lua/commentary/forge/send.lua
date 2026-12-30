@@ -218,14 +218,14 @@ function M.foresee(request)
   return { problems = problems }
 end
 
----@param request table From commentary.forge: `root`, `number`, `comments`, and
+---@param request table From commentary.forge: `root`, `cache`, `number`, `comments`, and
 ---  `mode`: "check" only finds out what would happen, "alone" sends one comment, and
 ---  "review" a review with `event` and `body`. Without `event` it stays pending.
 ---@return table result `sent` lists comments that the forge has now, even if there is an `error`
 function M.send(request)
   local root = request.root
   local provider, repository, remote = sync.require_repository(root)
-  local pull = sync.update(root, provider, repository, request.number, {})
+  local pull = sync.update(request, provider, repository, request.number, {})
   local commit = reviewed_commit(root, pull)
   local prepared, problems = prepare(root, provider, remote, pull, commit, request.comments)
 
@@ -289,7 +289,7 @@ function M.send(request)
   local arrived
   for attempt = 1, 4 do
     if attempt > 1 then vim.uv.sleep(1000) end
-    local fetched, newest = pcall(sync.update, root, provider, repository, request.number, {})
+    local fetched, newest = pcall(sync.update, request, provider, repository, request.number, {})
     local missing = false
     arrived, taken = {}, {}
     for _, item in ipairs(items) do

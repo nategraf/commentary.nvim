@@ -405,7 +405,7 @@ end
 T["comments staged for another pull request are left out"] = function()
   add(12, 12, "For seven")
   -- The same commit, but now it is in pull request 8
-  vim.fn.delete(project .. "/.git/commentary", "rf")
+  vim.fn.delete(project .. "/.commentary/remote", "rf")
   local fake = vim.fn.readfile(original.cwd .. "/tests/fake_github.lua")
   for index, line in ipairs(fake) do fake[index] = line:gsub("number = 7", "number = 8"):gsub("pull/7", "pull/8") end
   vim.fn.writefile(fake, directory .. "/fake_github.lua")

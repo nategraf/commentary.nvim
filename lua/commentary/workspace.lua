@@ -72,6 +72,13 @@ function M.roots()
   return roots
 end
 
+--- Where the comments from elsewhere are cached for a project.
+---@param root string
+---@return string
+function M.remote_directory(root)
+  return require("commentary.forge.cache").directory(utils.get_storage_dir(config.get("comment.storage.file.dir"), root))
+end
+
 --- Open the storage of a project.
 ---@param root string
 ---@return CommentaryWorkspace

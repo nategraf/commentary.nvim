@@ -1,18 +1,10 @@
 --- Fetches the review threads of a pull request into the cache. This waits for
 --- the network and for Git, so only the background process does it.
----
---- A provider is a module with:
----   name                         What to call the forge
----   repository(url)              The repository behind a Git remote, or nil
----   find(repository, commits)    The pull requests that have one of the commits
----   fetch(repository, number)    A pull request with its threads
---- and, to send comments, the functions for that in commentary.forge.github.
---- Errors for the user are raised as strings.
 local M = {}
 
 local cache = require("commentary.forge.cache")
-
-local providers = { require("commentary.forge.github") }
+local commits_of = require("commentary.forge.commits")
+local providers = require("commentary.forge.providers")
 
 --- Run Git and return what it prints, or nil if it fails.
 local function git(root, args, input)
@@ -36,7 +28,7 @@ local function find_repository(root)
   local chosen = (git(root, { "config", "--get-regexp", "^remote\\..*\\.gh-resolved$" }) or "")
     :match("remote%.(.-)%.gh%-resolved base")
   for _, name in ipairs(vim.list_extend({ chosen or "upstream", "upstream", "origin" }, order)) do
-    for _, provider in ipairs(remotes[name] and providers or {}) do
+    for _, provider in ipairs(remotes[name] and providers.list or {}) do
       local repository = provider.repository(remotes[name])
       if repository then
         return provider, repository, name
@@ -169,32 +161,36 @@ function M.require_repository(root)
 end
 
 --- Fetch a certain pull request and save it.
+---@param request table From commentary.forge: `root`, and `cache`, the directory to save it in
 ---@param asked string[] Commits at which the user asked for it
 ---@return CommentaryForgePull pull With its threads as they are in the cache
-function M.update(root, provider, repository, number, asked)
+function M.update(request, provider, repository, number, asked)
   local pull = provider.fetch(repository, number)
   pull.forge = provider.name
   pull.asked = asked
   pull.fetched_at = os.time()
-  anchor_threads(root, pull)
-  cache.save(root, repository.owner .. "/" .. repository.name, pull)
+  anchor_threads(request.root, pull)
+  local name = repository.owner .. "/" .. repository.name
+  commits_of.remember(pull, cache.find(request.cache, name, pull))
+  cache.save(request.cache, name, pull)
   return pull
 end
 
 --- Fetch a pull request, and tell what is new.
----@param root string
----@param number integer? Without it, the one that the checked out commit belongs to
----@param again boolean? It is shown already, so this is not about which one to show
+---@param request table From commentary.forge: `root`, `cache`, and
+---  `number`: without it, the one that the checked out commit belongs to
+---  `again`: it is shown already, so this is not about which one to show
 ---@return table result Its `number`, `title` and so on, with counts; or `choices`, when it can be several
-function M.fetch(root, number, again)
+function M.fetch(request)
+  local root, number = request.root, request.number
   local provider, repository = M.require_repository(root)
-  local commits = cache.commits(root)
+  local commits = commits_of.list(root)
   if #commits == 0 then
     error("This repository has no commits", 0)
   end
-  local asked = number ~= nil and not again
+  local asked = number ~= nil and not request.again
   if not number then
-    local known, distance = cache.select(root)
+    local known, distance = providers.select(root, request.cache)
     if known and distance == 0 and known.forge == provider.name then
       number = known.number
     else
@@ -209,9 +205,9 @@ function M.fetch(root, number, again)
     end
   end
 
-  local old = cache.find(root, repository.owner .. "/" .. repository.name, { forge = provider.name, number = number })
+  local old = cache.find(request.cache, repository.owner .. "/" .. repository.name, { forge = provider.name, number = number })
   local old_threads = old and cache.threads(old) or {}
-  local pull = M.update(root, provider, repository, number, asked and { commits[1] } or {})
+  local pull = M.update(request, provider, repository, number, asked and { commits[1] } or {})
 
   local result = { forge = pull.forge, number = pull.number, title = pull.title, threads = #pull.threads, open = 0 }
   local seen = {}

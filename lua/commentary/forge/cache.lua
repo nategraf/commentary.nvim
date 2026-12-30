@@ -1,9 +1,10 @@
 --- Pull requests as last fetched, for the background process.
 ---
---- They are in the Git directory, so all worktrees share them and nobody commits
---- them. Each is a file of two lines of JSON: what the pull request is, which is
---- enough to choose one, and its threads. Deleting them loses nothing: what the
---- user writes is in the comment storage.
+--- They are in a folder of the comment storage, which says itself that Git should
+--- ignore it. Each is a file of two lines of JSON: what the pull request is, which
+--- is enough to choose one, and its threads. Deleting them loses nothing: what the
+--- user writes is next to that folder. Which one belongs to what is checked out is
+--- for the provider to say (see commentary.forge.providers).
 local M = {}
 
 local atomic = require("commentary.storage.atomic")
@@ -24,55 +25,10 @@ local FORMAT = 1
 ---@field fetched_at integer?
 ---@field path string? File that it is cached in
 
-local function read_line(path, format)
-  local file = io.open(path, "r")
-  local text = file and file:read(format)
-  if file then file:close() end
-  return text
-end
-
---- The Git directory that the worktrees of a repository share.
----@param root string
----@return string?
-local function common_directory(root)
-  local git = root .. "/.git"
-  local stat = vim.uv.fs_stat(git)
-  if stat and stat.type == "file" then
-    git = (read_line(git, "*l") or ""):match("^gitdir: (.+)$")
-    git = git and (git:match("^/") and git or root .. "/" .. git)
-    stat = git and vim.uv.fs_stat(git)
-  end
-  if not stat then
-    return nil
-  end
-  local shared = read_line(git .. "/commondir", "*l")
-  return vim.fs.normalize(shared and (shared:match("^/") and shared or git .. "/" .. shared) or git)
-end
-
----@param root string
----@return string?
-function M.directory(root)
-  local git = common_directory(root)
-  return git and git .. "/commentary"
-end
-
---- The checked out commit.
----@param root string
----@return string?
-function M.head(root)
-  local result = vim.system({ "git", "-C", root, "rev-parse", "--verify", "-q", "HEAD" }, { text = true }):wait()
-  return result.code == 0 and vim.trim(result.stdout) or nil
-end
-
---- The checked out commit, and those below it that the default branch of a
---- remote does not have.
----@param root string
----@return string[]
-function M.commits(root)
-  local result = vim.system({ "git", "-C", root, "rev-list", "--first-parent", "--max-count=20", "HEAD",
-    "--not", "--glob=refs/remotes/*/HEAD" }, { text = true }):wait()
-  local commits = result.code == 0 and vim.split(result.stdout, "\n", { trimempty = true }) or {}
-  return #commits > 0 and commits or { M.head(root) }
+---@param storage string The comment storage of a project
+---@return string
+function M.directory(storage)
+  return storage .. "/remote"
 end
 
 local function decode(text)
@@ -83,57 +39,25 @@ end
 --- Read what a cached pull request is, without its threads.
 ---@return CommentaryForgePull?
 local function read_header(path)
-  local header = decode(read_line(path, "*l"))
+  local file = io.open(path, "r")
+  local header = decode(file and file:read("*l"))
+  if file then file:close() end
   if header and header.format == FORMAT then
     header.path = path
     return header
   end
 end
 
---- The cached pull request that the checked out commit belongs to: the one with
---- the nearest commit, and preferably one that ends there. One that the user asked
---- for at this commit goes first.
----@param root string
----@return CommentaryForgePull? header Without threads
----@return integer? distance How many commits are above it, from 0
-function M.select(root)
-  local directory = M.directory(root)
-  if not directory or not vim.uv.fs_stat(directory) then
-    return nil
-  end
+--- What is cached for a project.
+---@param directory string
+---@return CommentaryForgePull[] headers Without threads
+function M.headers(directory)
   local headers = {}
-  for name in vim.fs.dir(directory) do
+  for name in vim.uv.fs_stat(directory) and vim.fs.dir(directory) or function() end do
     local header = name:match("^[^.].*%.jsonl$") and read_header(directory .. "/" .. name)
     if header then table.insert(headers, header) end
   end
-  if #headers == 0 then
-    return nil
-  end
-  local function choose(index, commit)
-    local best, best_rank
-    for _, header in ipairs(headers) do
-      local rank = index == 1 and vim.list_contains(header.asked, commit) and 3
-        or (index == 1 or header.state == "open")
-          and (header.head == commit and 2 or vim.list_contains(header.commits, commit) and 1
-            or vim.list_contains(header.former or {}, commit) and 0.5)
-      if rank and (not best or rank > best_rank or (rank == best_rank and header.fetched_at > best.fetched_at)) then
-        best, best_rank = header, rank
-      end
-    end
-    return best
-  end
-  local head = M.head(root)
-  local best = head and choose(1, head)
-  if best then
-    return best, 0
-  end
-  -- Only now, as this takes longer in a large repository
-  for index, commit in ipairs(head and M.commits(root) or {}) do
-    best = choose(index, commit)
-    if best then
-      return best, index - 1
-    end
-  end
+  return headers
 end
 
 --- Read a cached pull request.
@@ -142,7 +66,7 @@ end
 M.read = read_header
 
 --- Read the threads of a pull request.
----@param header CommentaryForgePull From select()
+---@param header CommentaryForgePull From headers()
 ---@return table[]
 function M.threads(header)
   local text = atomic.read(header.path) or ""
@@ -188,46 +112,34 @@ function M.comments(header, threads)
   return comments
 end
 
-local function path_for(root, repository, pull)
-  local directory = assert(M.directory(root), "This project has no Git repository")
+local function path_for(directory, repository, pull)
   local name = table.concat({ pull.forge, repository, tostring(pull.number) }, "-"):lower():gsub("[^%w._-]", "-")
   return directory .. "/" .. name .. ".jsonl"
 end
 
 --- The cached copy of a pull request.
----@param root string
+---@param directory string
 ---@param repository string Such as "owner/name"
 ---@param pull { forge: string, number: integer }
 ---@return CommentaryForgePull? header Without threads
-function M.find(root, repository, pull)
-  local path = path_for(root, repository, pull)
+function M.find(directory, repository, pull)
+  local path = path_for(directory, repository, pull)
   return vim.uv.fs_stat(path) and read_header(path) or nil
 end
 
 --- Save a pull request.
----@param root string
+---@param directory string
 ---@param repository string
 ---@param pull CommentaryForgePull
-function M.save(root, repository, pull)
-  local previous = M.find(root, repository, pull)
-  local header = { format = FORMAT, asked = {} }
+function M.save(directory, repository, pull)
+  local header = { format = FORMAT }
   for key, value in pairs(pull) do
-    if key ~= "threads" and key ~= "asked" then header[key] = value end
+    if key ~= "threads" then header[key] = value end
   end
-  -- Keep showing it at commits that are not in it any more.
-  header.former = {}
-  for _, commit in ipairs(previous and vim.list_extend(vim.list_extend({}, previous.commits), previous.former or {}) or {}) do
-    if #header.former < 500 and not vim.list_contains(pull.commits, commit)
-      and not vim.list_contains(header.former, commit) then
-      table.insert(header.former, commit)
-    end
+  if not vim.uv.fs_stat(directory .. "/.gitignore") then
+    atomic.write(directory .. "/.gitignore", "*\n")
   end
-  for _, commit in ipairs(vim.list_extend(vim.list_extend({}, pull.asked), previous and previous.asked or {})) do
-    if #header.asked < 20 and not vim.list_contains(header.asked, commit) then
-      table.insert(header.asked, commit)
-    end
-  end
-  local path = path_for(root, repository, pull)
+  local path = path_for(directory, repository, pull)
   local content = vim.json.encode(header) .. "\n" .. vim.json.encode(pull.threads)
   assert(atomic.write(path, content), "Could not write " .. path)
 end

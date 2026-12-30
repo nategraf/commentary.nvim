@@ -187,7 +187,7 @@ T["the pull request of the checked out commit is shown"] = function()
   eq(said("GitHub #7: Add a line\n1 open thread"), true)
   -- Nothing of it is among the comments of the user.
   eq(state.get_local_comments(), {})
-  eq(vim.uv.fs_stat(project .. "/.commentary"), nil)
+  eq(vim.fn.glob(project .. "/.commentary/*.md"), "")
 end
 
 T["threads follow the code, and leave with the commit"] = function()
@@ -289,7 +289,7 @@ T["local answers stay when the remote thread is gone"] = function()
   answer(found(7), pull({ thread("T1", 3, { comment("C1", "Why?") }) }))
   fetch()
   state.add_reply("C1", "My note", project)
-  vim.fn.delete(project .. "/.git/commentary", "rf")
+  vim.fn.delete(project .. "/.commentary/remote", "rf")
   sync()
   local comments = state.get_comments()
   eq(#comments, 1)
@@ -358,14 +358,50 @@ T["a pull request that is shown is fetched again after a while"] = function()
   eq(said("1 new comment"), true)
 end
 
-T["worktrees share what was fetched"] = function()
+T["what was fetched is in the comment storage, and Git ignores it"] = function()
   answer(found(7), pull({ thread("T1", 3, { comment("C1", "Why?") }) }))
   fetch()
+  local storage = project .. "/.commentary"
+  eq(vim.fn.readdir(storage), { "remote" })
+  eq(vim.fn.readdir(storage .. "/remote"), { ".gitignore", "github-o-r-7.jsonl" })
+  eq(git("status", "--porcelain"), "")
+  -- Each worktree has its own.
+  local providers = require("commentary.forge.providers")
   local tree = directory .. "/tree"
   git("worktree", "add", "-q", "--detach", tree, head)
-  local cache = require("commentary.forge.cache")
-  eq(cache.directory(tree), project .. "/.git/commentary")
-  eq(cache.select(tree).number, 7)
+  eq(providers.select(tree, require("commentary.workspace").remote_directory(tree)), nil)
+  eq(providers.select(tree, storage .. "/remote").number, 7)
+end
+
+T["each provider chooses among its own, and the nearest is shown"] = function()
+  answer(found(7), pull({ thread("T1", 3, { comment("C1", "Why?") }) }))
+  fetch()
+  local providers, cache = require("commentary.forge.providers"), require("commentary.forge.cache")
+  local remote = project .. "/.commentary/remote"
+  cache.save(remote, "team", { forge = "Board", number = 1, title = "Not about commits", threads = {} })
+  eq(providers.select(project, remote).forge, "GitHub")
+  local distance, offered = 1, nil
+  table.insert(providers.list, { name = "Board", select = function(_, headers)
+    offered = vim.tbl_map(function(header) return header.forge end, headers)
+    return headers[1], distance
+  end })
+  local far = providers.select(project, remote).forge
+  git("commit", "-q", "--allow-empty", "-m", "Local")
+  distance = 0
+  local near = providers.select(project, remote).forge
+  table.remove(providers.list)
+  eq({ offered, far, near }, { { "Board" }, "GitHub", "Board" })
+end
+
+T["comments of a pull request work with one storage for all projects, and with memory storage"] = function()
+  for _, storage in ipairs({ { backend = "file", file = { dir = directory .. "/reviews" } }, { backend = "memory" } }) do
+    state._reset()
+    commentary.setup({ comment = { storage = storage } })
+    answer(found(7), pull({ thread("T1", 3, { comment("C1", "Why?") }) }))
+    fetch()
+    eq(by_id("C1").line_start, 3)
+  end
+  eq(#vim.fn.readdir(directory .. "/reviews/remote"), 2)
 end
 
 return T

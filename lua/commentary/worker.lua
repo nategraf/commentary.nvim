@@ -26,7 +26,7 @@ if request.operation == "fetch" or request.operation == "send" or request.operat
   elseif request.operation == "send" then
     ok, result = pcall(require("commentary.forge.send").send, request)
   else
-    ok, result = pcall(require("commentary.forge.sync").fetch, request.root, request.number, request.again)
+    ok, result = pcall(require("commentary.forge.sync").fetch, request)
   end
   io.stdout:write(vim.json.encode(ok and result or { error = tostring(result) }))
   return
@@ -59,9 +59,9 @@ end
 
 --- Comments from a forge, as last fetched. Like threads from storage, they are
 --- only sent when they are new to the editor.
-local function read_remote(root, known)
+local function read_remote(root, directory, known)
   local cache = require("commentary.forge.cache")
-  local pull = cache.select(root)
+  local pull = require("commentary.forge.providers").select(root, directory)
   local version = pull and cache.version(pull)
   if not pull or not version then return nil end
   local comments = cache.comments(pull, cache.threads(pull))
@@ -106,7 +106,7 @@ for _, workspace in ipairs(request.workspaces) do
   end
   -- Derived provenance is a session cache, not an edit to stored metadata.
   table.insert(results, { root = workspace.root, threads = threads, locations = locations, evidence = evidence,
-    remote = read_remote(workspace.root, workspace.remote_version) })
+    remote = read_remote(workspace.root, workspace.cache, workspace.remote_version) })
 end
 io.stdout:write(vim.json.encode(#missing > 0 and { missing = missing }
   or { workspaces = results, renames = anchor.renames() }))
