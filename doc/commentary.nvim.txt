@@ -212,8 +212,8 @@ that its commits changed. They are fetched again in the background after some
 time, see |commentary-forge.refresh_seconds|, with a message if there are new
 ones.
 
-They are kept in the directory `commentary` in the Git directory. You can
-always delete the files there; to stop showing a pull request, delete its file
+They are kept in `.commentary/remote`, which Git ignores. You can always
+delete the files there; to stop showing a pull request, delete its file
 and open the list. General comments on a pull request, and the summaries of
 reviews, are not fetched.
 
@@ -244,6 +244,10 @@ Comments go to the lines of the checked out commit, or of the nearest one
 below that is in the pull request. If one cannot be placed there, for example
 because its lines are not committed or far from any change, nothing is sent,
 and a message tells which and why.
+
+If the pull request was rewritten and does not have the checked out commit any
+more, nothing is sent either: check out its newest commit first, and look at
+your comments there. Only answers to comments can be sent alone meanwhile.
 
 Staging already warns about that, by what was fetched last.
 

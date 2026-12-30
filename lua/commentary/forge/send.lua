@@ -115,24 +115,34 @@ end
 
 --- The commit that is reviewed: the checked out one, or the nearest one below local
 --- commits. An unfinished review is about the newest commit, or cannot be used.
-local function reviewed_commit(root, pull)
-  local function first_in_pull(commits)
-    return vim.iter(commits):find(function(commit)
-      return commit == pull.head or vim.list_contains(pull.commits, commit)
-    end)
-  end
-  if pull.review then return pull.head end
+---
+--- There is none if the checked out commit is not, or no longer, in the pull request.
+--- The comments could go to where their code is in the newest commit, but the user
+--- has not seen it there.
+---@return string? commit
+---@return string? problem
+local function reviewed_commit(root, provider, remote, pull)
   local below = sync.git(root, { "rev-list", "--first-parent", "--max-count=50", "HEAD" }) or ""
-  return first_in_pull(vim.split(below, "\n", { trimempty = true })) or pull.head
+  for _, commit in ipairs(vim.split(below, "\n", { trimempty = true })) do
+    if commit == pull.head or vim.list_contains(pull.commits, commit) then
+      return pull.review and pull.head or commit
+    elseif vim.list_contains(pull.former or {}, commit) then
+      break
+    end
+  end
+  return nil, "the checked out commit is not in the pull request, or not any more. Check out its newest one and look "
+    .. "at your comments there first:\n  git fetch " .. remote .. " " .. provider.head_ref(pull.number)
+    .. " && git switch --detach FETCH_HEAD"
 end
 
 --- Turn the comments of the editor into what the forge needs.
+---@param commit string? The reviewed commit, or else `unplaced` says why there is none
 ---@return CommentaryForgeItem[] items
 ---@return { id: string, reason: string }[] problems
-local function prepare(root, provider, remote, pull, commit, comments)
+local function prepare(root, provider, remote, pull, commit, unplaced, comments)
   local names = {}
   for _, comment in ipairs(comments) do
-    if not comment.reply_to and not comment.lost then
+    if commit and not comment.reply_to and not comment.lost then
       local stored = comment.anchor or {}
       table.insert(names, commit .. ":" .. comment.file)
       if stored.path then table.insert(names, commit .. ":" .. stored.path) end
@@ -172,6 +182,8 @@ local function prepare(root, provider, remote, pull, commit, comments)
       if not vim.iter(pull.threads):any(function(thread) return thread.id == item.reply_to end) then
         problem = "the thread that it answers is gone"
       end
+    elseif not commit then
+      problem = unplaced
     elseif not has_commit then
       problem = "this clone does not have the newest commit of the pull request; run\n  git fetch " .. remote .. " "
         .. provider.head_ref(pull.number)
@@ -213,8 +225,8 @@ function M.foresee(request)
   if not pull or not pull.base then return { problems = {} } end
   pull.threads = cache.threads(pull)
   local provider, _, remote = sync.require_repository(request.root)
-  local commit = reviewed_commit(request.root, pull)
-  local _, problems = prepare(request.root, provider, remote, pull, commit, request.comments)
+  local commit, unplaced = reviewed_commit(request.root, provider, remote, pull)
+  local _, problems = prepare(request.root, provider, remote, pull, commit, unplaced, request.comments)
   return { problems = problems }
 end
 
@@ -226,8 +238,12 @@ function M.send(request)
   local root = request.root
   local provider, repository, remote = sync.require_repository(root)
   local pull = sync.update(request, provider, repository, request.number, {})
-  local commit = reviewed_commit(root, pull)
-  local prepared, problems = prepare(root, provider, remote, pull, commit, request.comments)
+  local commit, unplaced = reviewed_commit(root, provider, remote, pull)
+  if not commit and request.mode ~= "alone" then
+    -- Also without comments, as a verdict is about code that was seen.
+    return { error = "Nothing was sent: " .. unplaced }
+  end
+  local prepared, problems = prepare(root, provider, remote, pull, commit, unplaced, request.comments)
 
   local items, sent, taken, drafts = {}, {}, {}, 0
   for _, item in ipairs(prepared) do

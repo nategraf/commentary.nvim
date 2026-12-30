@@ -433,12 +433,41 @@ T["comments stay when the pull request is rewritten"] = function()
   eq(said("Its commits were rewritten"), true)
   eq(state.get_pull(project).number, 7)
   eq(texts(), { "I (staged): Mine", "octocat on GitHub: Why?" })
+  -- Not before the user saw the comments at a commit that is in the pull request now.
+  local refusal = "git fetch origin pull/7/head && git switch --detach FETCH_HEAD"
+  eq(finish("Comment"), nil)
+  eq(said(refusal), true)
+  messages = {}
+  add(11, 11, "Late")
+  wait(function() return said("Staged, but this cannot be sent as it is") and said(refusal) end)
+  -- Also not if a commit below the old one is still in it.
+  remote({ head = rewritten, commits = { base, rewritten } })
+  messages = {}
+  eq(finish("Approve"), nil)
+  eq({ said(refusal), change_names() }, { true, {} })
+  -- An answer has no place in the code.
+  state.add_reply("T1C", "Because", project)
+  sync()
+  vim.fn.confirm = function() return 1 end
+  commentary.submit_comment(vim.iter(state.get_comments()):find(function(item) return item.comment == "Because" end))
+  settle()
+  eq(#change_names(), 1)
+  -- With the rewritten commits checked out, the comments are placed there.
+  git("switch", "-q", "--detach", rewritten)
+  vim.cmd("silent edit!")
+  settle()
+  messages = {}
   finish("Comment")
-  -- It is placed on the newest commit, which does not change this file.
-  eq(said("the pull request does not change this file"), true)
-  remote({ head = ("a"):rep(40), commits = { ("a"):rep(40) } })
-  finish("Comment")
-  eq(said("run\n  git fetch origin pull/7/head"), true)
+  eq({ said(refusal), said("the pull request does not change this file") }, { false, true })
+end
+
+T["a review needs a commit of the pull request, not just any that shows it"] = function()
+  git("switch", "-q", "--detach", base)
+  vim.cmd("silent edit!")
+  fetch()
+  eq(state.get_pull(project).number, 7)
+  eq(finish("Approve"), nil)
+  eq(said("the checked out commit is not in the pull request"), true)
 end
 
 T["only the submit key submits the review"] = function()
