@@ -1,6 +1,7 @@
 local M = {}
 
 local config = require("commentary.config")
+local utils = require("commentary.utils")
 
 --- Readable comment bodies shared by floating views and picker previews.
 --- Returns a line-to-comment map for actions against the displayed reply.
@@ -55,16 +56,22 @@ local function format_markdown(comments)
   table.insert(lines, string.format("**Total Comments**: %d", #comments))
   table.insert(lines, "")
 
-  -- Group comments by file
-  local by_file = {}
+  -- Group comments by file, or topic
+  local by_file, is_topic = {}, {}
   for _, comment in ipairs(comments) do
-    by_file[comment.file] = by_file[comment.file] or {}
-    table.insert(by_file[comment.file], comment)
+    local topic = comment.scope == "topic"
+    local name = topic and utils.display_file(comment) or comment.file
+    by_file[name] = by_file[name] or {}
+    is_topic[name] = topic
+    table.insert(by_file[name], comment)
   end
 
   -- Sort files
   local files = vim.tbl_keys(by_file)
-  table.sort(files)
+  table.sort(files, function(a, b)
+    if is_topic[a] ~= is_topic[b] then return is_topic[a] end
+    return a < b
+  end)
 
   -- Format each file's comments
   for _, file in ipairs(files) do
@@ -73,14 +80,18 @@ local function format_markdown(comments)
 
     local file_comments = by_file[file]
     -- Comments on the file first, then by line number
-    table.sort(file_comments, function(a, b)
-      return (a.line_start or 0) < (b.line_start or 0)
-    end)
+    if not is_topic[file] then
+      table.sort(file_comments, function(a, b)
+        return (a.line_start or 0) < (b.line_start or 0)
+      end)
+    end
 
     for _, comment in ipairs(file_comments) do
       -- Location header
       table.insert(headers, { row = #lines, comment = comment })
-      if comment.scope == "file" then
+      if comment.scope == "topic" then
+        table.insert(lines, "### Topic")
+      elseif comment.scope == "file" then
         table.insert(lines, "### File")
       elseif comment.line_start == comment.line_end then
         table.insert(lines, string.format("### Line %d", comment.line_start))
@@ -119,7 +130,9 @@ local function format_minimal(comments)
   local lines = {}
   for _, comment in ipairs(comments) do
     local location
-    if comment.scope == "file" then
+    if comment.scope == "topic" then
+      location = utils.display_file(comment)
+    elseif comment.scope == "file" then
       location = comment.file
     elseif comment.line_start == comment.line_end then
       location = string.format("%s:L%d", comment.file, comment.line_start)
@@ -222,9 +235,10 @@ function M.parse_markdown(content)
   local lines = vim.split(content, "\n", { plain = true })
   for index, line in ipairs(lines) do
     local first, last = line:match("^###%s+Lines?%s+(%d+)%-?(%d*)%s*$")
-    if not in_code_block and line:match("^###%s+File%s*$") then
+    local scope = not in_code_block and line:match("^###%s+(%a+)%s*$")
+    if scope == "File" or scope == "Topic" then
       finish()
-      current = { row = index - 1, file = file, scope = "file", context_lines = {} }
+      current = { row = index - 1, file = scope == "File" and file or "", scope = scope:lower(), context_lines = {} }
       text, seen_text = {}, false
     elseif not in_code_block and first then
       finish()
@@ -269,8 +283,6 @@ end
 ---@param content string
 ---@param path string?
 function M.save_to_file(content, path)
-  local utils = require("commentary.utils")
-
   if not path then
     local save_dir = config.get("output.save_dir") or vim.fn.getcwd()
     local filename = utils.generate_filename("markdown")

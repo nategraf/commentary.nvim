@@ -1,6 +1,7 @@
 local M = {}
 
 local edits = require("commentary.storage.edits")
+local utils = require("commentary.utils")
 
 -- In-memory storage implementation
 local session = {
@@ -47,17 +48,15 @@ end
 --- Get all comments
 ---@return table[]
 function M.get_all()
-  return vim.deepcopy(session.comments)
+  return utils.with_titles(vim.deepcopy(session.comments))
 end
 
 --- Get a specific comment by ID
 ---@param id string
 ---@return table|nil
 function M.get(id)
-  for _, comment in ipairs(session.comments) do
-    if comment.id == id then
-      return vim.deepcopy(comment)
-    end
+  for _, comment in ipairs(M.get_all()) do
+    if comment.id == id then return comment end
   end
   return nil
 end

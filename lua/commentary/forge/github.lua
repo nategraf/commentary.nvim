@@ -197,6 +197,7 @@ local function discussion(repository, page)
       if verdict or text ~= "" then
         local comment = convert_comment(review)
         comment.timestamp = parse_time(review.submittedAt or review.createdAt)
+        comment.verdict = verdict and review.state
         if verdict then
           comment.comment = "**" .. verdict .. "**" .. (text ~= "" and "\n\n" .. comment.comment or "")
         end

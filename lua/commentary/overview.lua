@@ -1,259 +1,208 @@
---- The Overview: a page about the work as a whole, rather than about lines of code.
---- It shows the pull request and what is said about it in general.
----
---- Long comments by bots take one line until they are opened. They are not left out,
---- as they can be anything: a table of test coverage, but also the review of an agent.
+--- The Overview: the conversations of a project in two lines each, with those that wait
+--- for the user first. Reading one is up to commentary.topic, or happens at the code.
 local M = {}
 
+local page = require("commentary.page")
 local state = require("commentary.state")
 local utils = require("commentary.utils")
 
-local PREFIX = "commentary://overview/"
-local SHORT = 3 -- Lines of a comment by a bot that are not worth folding
-
----@class CommentaryPage
----@field root string
----@field open table<string, boolean> Comments by bots that are shown in full, by ID
----@field lines string[]?
----@field owners table<integer, table> The comment that a line belongs to
----@field starts integer[] Lines where comments start
-
-local pages = {} ---@type table<integer, CommentaryPage> by buffer
+local ON_CODE = 5 -- Threads on the code to show; the list is for finding others
 
 local function plural(count, word)
   return string.format("%d %s%s", count, word, count == 1 and "" or "s")
 end
 
-local function date(timestamp)
-  return os.date(require("commentary.config").get("output.date_format"), timestamp)
-end
-
---- The text to show, without what the forge hides at its start, such as the marks that
---- bots find their comments by.
-local function visible_text(comment)
-  local text = vim.trim(comment.comment)
-  while text:find("^<!%-%-.-%-%->") do
-    text = vim.trim((text:gsub("^<!%-%-.-%-%->", "", 1)))
-  end
-  return text
-end
-
-local function is_foldable(comment)
-  return comment.bot and select(2, visible_text(comment):gsub("\n", "")) >= SHORT
-end
-
---- The threads on the code, in numbers.
-local function code_summary(comments)
-  local open, own, resolved, staged = 0, 0, 0, 0
+--- The comments of a thread, with who wrote last and whether that waits for the user.
+---@param data table As from commentary.thread
+local function describe(data)
+  local comments = vim.list_extend({ data.root_comment }, data.replies)
+  local thread = { data = data, root = data.root_comment, count = #comments, last = comments[#comments] }
+  -- One on the forge is the user's when they took part. Reports of bots ask for nothing.
+  local own, last_person = not thread.root.source, nil
   for _, comment in ipairs(comments) do
-    if utils.is_staged(comment) then staged = staged + 1 end
-    if not comment.parent_id and not utils.is_topic(comment) then
-      if comment.settled then
-        resolved = resolved + 1
-      else
-        open = open + 1
-        own = own + (comment.source and 0 or 1)
-      end
-    end
+    own = own or not comment.source or utils.is_mine(comment)
+    if not comment.bot then last_person = comment end
   end
-  local parts = { plural(open, "open thread") .. (own > 0 and own < open and " (" .. own .. " only here)" or "") }
-  if resolved > 0 then table.insert(parts, resolved .. " resolved") end
-  if staged > 0 then table.insert(parts, plural(staged, "staged comment")) end
-  local key = require("commentary.ui").configured_key("list_comments")
-  return "On the code: " .. table.concat(parts, ", ") .. (key and #comments > 0 and ". `" .. key .. "` lists them." or ".")
+  thread.waits = own and last_person ~= nil and not utils.is_mine(last_person) and not thread.root.settled
+  return thread
 end
 
----@param page CommentaryPage
----@param comments table[] Those of its project
----@return string[] lines
----@return table<integer, table> owners
----@return integer[] starts
-local function render(page, comments)
-  local lines, owners, starts = {}, {}, {}
-  local function append(text, comment)
-    for _, line in ipairs(vim.split(text, "\n", { plain = true })) do
-      table.insert(lines, line)
-      owners[#lines] = comment
+local function by_importance(a, b)
+  if a.waits ~= b.waits then return a.waits end
+  local first, second = a.last.timestamp or 0, b.last.timestamp or 0
+  if first ~= second then return first > second end
+  return tostring(a.root.id) < tostring(b.root.id)
+end
+
+--- Who approved and who wants changes: the last verdict of each reviewer.
+local function verdicts(comments)
+  local last, order = {}, {}
+  for _, comment in ipairs(comments) do
+    if comment.verdict then
+      if not last[comment.author] then table.insert(order, comment.author) end
+      last[comment.author] = comment.verdict
+    end
+  end
+  local function by(verdict)
+    return table.concat(vim.tbl_filter(function(author) return last[author] == verdict end, order), ", ")
+  end
+  local approved, refused = by("APPROVED"), by("CHANGES_REQUESTED")
+  local parts = {}
+  if approved ~= "" then table.insert(parts, "Approved by " .. approved) end
+  if refused ~= "" then table.insert(parts, "Changes requested by " .. refused) end
+  return #parts > 0 and table.concat(parts, " · ") or nil
+end
+
+---@param self CommentaryPage
+---@param comments table[]
+---@return CommentaryPageContent
+local function render(self, comments)
+  local lines, items, highlights = {}, {}, {}
+  local function append(text, group, first)
+    table.insert(lines, text)
+    if group and #text > 0 then
+      table.insert(highlights, { line = #lines, first = first or 0, last = #text, group = group })
     end
   end
 
-  local pull = state.get_pull(page.root)
+  -- What this is, and where it stands
+  local pull = state.get_pull(self.root)
   if pull then
-    append(string.format("# %s (#%d)", pull.title:gsub("\n", " "), pull.number))
-    append("")
-    append((pull.state and pull.state:gsub("^%l", string.upper) or "Pull request")
-      .. (pull.author and " by " .. pull.author or "")
-      .. (pull.base_name and ", into `" .. pull.base_name .. "`" or "")
-      .. ", fetched " .. date(pull.fetched_at))
-    append("")
-    append("<" .. pull.url .. ">")
+    append(string.format("#%d %s", pull.number, (pull.title:gsub("\n", " "))), "CommentaryPageHeading")
+    append(table.concat({
+      (pull.state or "open"):gsub("^%l", string.upper),
+      (pull.author or "") .. (pull.base_name and " into " .. pull.base_name or ""),
+      pull.forge .. " as of " .. page.when(pull.fetched_at),
+    }, " · "), "CommentaryPageDetail")
+    local verdict = verdicts(comments)
+    if verdict then append(verdict) end
   else
-    append("# " .. vim.fs.basename(page.root))
-    append("")
-    append("No pull request is shown. `:CommentaryFetch` looks for the one of the checked out commit.")
+    append(vim.fs.basename(self.root), "CommentaryPageHeading")
+    local key = page.key_of("fetch")
+    append("No pull request is shown" .. (key and " · " .. key .. " looks for one" or ""), "CommentaryPageDetail")
   end
-  append("")
-  append(code_summary(comments))
-  if not pull then return lines, owners, starts end
+  local staged = #vim.tbl_filter(utils.is_staged, comments)
+  if staged > 0 then
+    local key = page.key_of("finish_review")
+    append(plural(staged, "staged comment") .. (key and " · " .. key .. " finishes the review" or ""))
+  end
 
-  -- They are in the order of the discussion already.
-  local discussion = vim.tbl_filter(utils.is_topic, comments)
-  append("")
-  append(string.format("## Discussion on %s%s", pull.forge, #discussion > 0 and " (" .. #discussion .. ")" or ""))
-  if #discussion == 0 then
-    append("")
-    append("Nothing yet, as of the last fetch.")
-  end
-  local after_folded = false
-  for index, comment in ipairs(discussion) do
-    local foldable = is_foldable(comment)
-    local folded = foldable and not page.open[comment.id]
-    append("", discussion[index - 1])
-    if index > 1 and not (folded and after_folded) then
-      append("---", comment)
-      append("", comment)
-    end
-    after_folded = folded
-    table.insert(starts, #lines + 1)
-    local name = comment.author .. (comment.bot and " (bot)" or "")
-    if folded then
-      local gist = utils.gist(comment.comment)
-      if vim.fn.strchars(gist) > 80 then gist = vim.fn.strcharpart(gist, 0, 79) .. "…" end
-      append(string.format("▸ **%s** - %s: %s", name, date(comment.timestamp), gist), comment)
+  local topics, code, resolved = {}, {}, 0
+  for _, data in pairs(require("commentary.thread").build_thread_tree(comments)) do
+    local thread = describe(data)
+    if utils.is_topic(thread.root) then
+      table.insert(topics, thread)
+    elseif thread.root.settled then
+      resolved = resolved + 1
     else
-      append(string.format("### %s%s - %s", foldable and "▾ " or "", name, date(comment.timestamp)), comment)
-      append("", comment)
-      append(visible_text(comment), comment)
+      table.insert(code, thread)
     end
   end
-  return lines, owners, starts
-end
 
---- Where a cursor is, in terms that hold after the page changed.
-local function place_of(page, line)
-  local comment, first = page.owners[line], line
-  while comment and page.owners[first - 1] == comment do first = first - 1 end
-  return { id = comment and comment.id, offset = line - first, line = line }
-end
-
-local function line_of(page, place)
-  for line = 1, place.id and #page.lines or 0 do
-    local comment = page.owners[line]
-    if comment and comment.id == place.id then
-      local last = line
-      while last - line < place.offset and page.owners[last + 1] == comment do last = last + 1 end
-      return last
+  local function section(name, threads, limit)
+    table.sort(threads, by_importance)
+    local waiting = #vim.tbl_filter(function(thread) return thread.waits end, threads)
+    append("")
+    append(name .. (waiting > 0 and string.format(" · %d wait%s for you", waiting, waiting == 1 and "s" or "") or ""),
+      "CommentaryPageHeading")
+    for index = 1, math.min(#threads, limit or #threads) do
+      local thread = threads[index]
+      local root, last = thread.root, thread.last
+      local first = #lines + 1
+      local title = utils.is_topic(root) and (root.title or utils.topic_title(root.comment)) or utils.location(root)
+      local label = vim.trim(require("commentary.list").label(root))
+      append((thread.waits and "● " or "  ") .. title .. (label ~= "" and " " .. label or ""))
+      if thread.waits then
+        table.insert(highlights, { line = first, first = 0, last = #"●", group = "CommentaryPageWaiting" })
+      end
+      local text = last.comment
+      if utils.is_topic(root) and thread.count == 1 and not root.source then
+        text = select(2, utils.topic_title(text)) -- The title is above already.
+      end
+      append("    " .. table.concat(vim.tbl_filter(function(part) return part ~= "" end, {
+        (utils.is_mine(last) and "you" or last.author .. (last.bot and " (bot)" or "")) .. ", " .. page.when(last.timestamp),
+        thread.count > 1 and plural(thread.count, "comment") or "",
+        utils.shorten(utils.gist(text), 160),
+      }), " · "), "CommentaryPageDetail")
+      table.insert(items, { id = require("commentary.thread").key(root), first = first, last = #lines, comment = root,
+        thread = thread.data })
     end
   end
-  return math.min(place.line, #page.lines)
+
+  section("Topics", topics)
+  if #topics == 0 then
+    local key = page.key_of("new_topic")
+    append("  None yet. " .. (key or ":CommentaryTopic") .. " starts one: a question to an agent, a decision, a plan.",
+      "CommentaryPageDetail")
+  end
+  section("On the code", code, ON_CODE)
+  local rest = {}
+  if #code > ON_CODE then table.insert(rest, #code - ON_CODE .. " more") end
+  if resolved > 0 then table.insert(rest, resolved .. " resolved") end
+  if #rest > 0 then
+    local key = page.key_of("list_comments")
+    append("  " .. table.concat(rest, ", ") .. (key and " · " .. key .. " lists them" or ""), "CommentaryPageDetail")
+  elseif #code == 0 then
+    append("  No open threads.", "CommentaryPageDetail")
+  end
+  return { lines = lines, items = items, highlights = highlights }
 end
 
+--- Open the conversation at the cursor.
+---@param split "left"|"below"|"above"|"right"|nil
+local function open_current(split)
+  local item = page.current(vim.api.nvim_get_current_buf())
+  if not item then
+    vim.notify("No topic or thread at the cursor")
+  elseif utils.is_topic(item.comment) then
+    require("commentary.topic").open(item.comment.root, item.comment.thread_id, { split = split })
+  elseif split then
+    require("commentary.ui").show_comment_list(vim.list_extend({ item.thread.root_comment }, item.thread.replies),
+      { split = split, win = vim.api.nvim_get_current_win() })
+  else
+    require("commentary.list").open_thread(item.thread)
+  end
+end
+
+--- Put the cursor on the thread of a comment.
 ---@param buf integer
----@param comments table[]? All comments; read if absent
-local function draw(buf, comments)
-  local page = pages[buf]
-  comments = comments and vim.tbl_filter(function(comment) return comment.root == page.root end, comments)
-    or state.get_comments(page.root)
-  local lines, owners, starts = render(page, comments)
-  local places = {}
-  for _, win in ipairs(page.lines and vim.fn.win_findbuf(buf) or {}) do
-    places[win] = place_of(page, vim.api.nvim_win_get_cursor(win)[1])
-  end
-  if vim.deep_equal(page.lines, lines) then return end
-  page.lines, page.owners, page.starts = lines, owners, starts
-  vim.bo[buf].modifiable = true
-  vim.api.nvim_buf_set_lines(buf, 0, -1, false, lines)
-  vim.bo[buf].modifiable = false
-  for win, place in pairs(places) do
-    vim.api.nvim_win_set_cursor(win, { line_of(page, place), 0 })
-  end
-  require("commentary.ui").setup_comment_actions(buf, owners, M.refresh, true)
+---@param id string
+function M.go_to(buf, id)
+  local self = page.get(buf)
+  local comment = self and state.get_comment(id, self.root)
+  if comment then page.go_to(buf, require("commentary.thread").key(comment)) end
 end
 
---- Put the cursor at the start of a comment.
-local function go_to(buf, id)
-  local page = pages[buf]
-  for _, line in ipairs(page.starts) do
-    if page.owners[line].id == id then
-      vim.api.nvim_win_set_cursor(0, { line, 0 })
-    end
+--- The keys that open a thread, as configured for the code.
+---@param open fun(split: string?)
+---@return table[]
+function M.opening_keys(open)
+  local key_of, keys = require("commentary.ui").configured_key, {}
+  local function add(key, split, desc)
+    if key then table.insert(keys, { key, function() open(split) end, desc }) end
   end
+  add(key_of("show_comment"), nil, "Open the thread")
+  for _, side in ipairs({ "left", "below", "above", "right" }) do
+    add(key_of("show_comment_" .. side), side, "Open the thread in a split")
+  end
+  return keys
 end
 
---- Open or fold the comment at the cursor.
-local function toggle(buf)
-  local page = pages[buf]
-  local comment = page.owners[vim.api.nvim_win_get_cursor(0)[1]]
-  if not comment or not is_foldable(comment) then
-    vim.notify("Only long comments by bots can be folded")
-    return
-  end
-  page.open[comment.id] = not page.open[comment.id] or nil
-  draw(buf)
-  go_to(buf, comment.id)
-end
-
---- Go to another comment on the page.
----@param buf integer
----@param direction 1|-1
-local function jump(buf, direction)
-  local row = vim.api.nvim_win_get_cursor(0)[1]
-  local lines = vim.tbl_filter(function(line) return (line - row) * direction > 0 end, pages[buf].starts)
-  local index = direction > 0 and math.min(vim.v.count1, #lines) or math.max(#lines + 1 - vim.v.count1, 1)
-  if lines[index] then
-    vim.api.nvim_win_set_cursor(0, { lines[index], 0 })
-  end
-end
-
+--- Show the Overview of a project in the current window.
 ---@param root string
----@return integer buf
-local function create(root)
-  local buf = vim.api.nvim_create_buf(false, true)
-  pages[buf] = { root = root, open = {}, owners = {}, starts = {} }
-  vim.b[buf].commentary_root = root
-  vim.api.nvim_buf_set_name(buf, PREFIX .. root)
-  draw(buf)
-  vim.bo[buf].filetype = "markdown"
-  vim.api.nvim_create_autocmd("BufWipeout", { buffer = buf, callback = function() pages[buf] = nil end })
-  vim.api.nvim_create_autocmd("BufWinEnter", { buffer = buf, callback = function() state.request_sync() end })
-
-  local key_of = require("commentary.ui").configured_key
-  local function map(key, action, desc)
-    if key then vim.keymap.set("n", key, action, { buffer = buf, silent = true, desc = desc }) end
-  end
-  map("<Tab>", function() toggle(buf) end, "Open or fold the comment")
-  map("za", function() toggle(buf) end, "Open or fold the comment")
-  map(key_of("next_comment"), function() jump(buf, 1) end, "Next comment")
-  map(key_of("previous_comment"), function() jump(buf, -1) end, "Previous comment")
-  map("q", function()
-    if not pcall(vim.cmd, "buffer #") then vim.cmd("enew") end
-  end, "Leave the Overview page")
-  return buf
-end
-
---- Show the page of a project in the current window.
----@param root string
----@param comment table? Go to this one, and show it in full
-function M.open(root, comment)
-  require("commentary.ui").leave_own_window()
-  local buf
-  for existing, page in pairs(pages) do
-    if page.root == root and vim.api.nvim_buf_is_valid(existing) then buf = existing end
-  end
-  buf = buf or create(root)
-  if comment then pages[buf].open[comment.id] = true end
-  draw(buf)
-  vim.api.nvim_win_set_buf(0, buf)
-  vim.wo[0][0].wrap = true
-  vim.wo[0][0].linebreak = true
-  if comment then go_to(buf, comment.id) end
-end
-
---- Bring the pages that are visible up to date.
----@param comments table[]? All comments, if the caller has them
-function M.refresh(comments)
-  for buf in pairs(pages) do
-    if vim.api.nvim_buf_is_valid(buf) and #vim.fn.win_findbuf(buf) > 0 then draw(buf, comments) end
+function M.open(root)
+  local keys = M.opening_keys(open_current)
+  table.insert(keys, { "<CR>", function() open_current() end, "Open the thread" })
+  local new = vim.api.nvim_get_current_buf()
+  local buf = page.show({
+    kind = "overview", root = root, render = render, filetype = "commentary-overview", keys = keys,
+    hints = { { "<CR>", "open" }, { "new_topic", "new topic" }, { "reply_comment", "answer" }, { "delete_comment", "delete" } },
+  })
+  -- The first time, start at what matters most.
+  local self = buf and page.get(buf)
+  if self and not self.visited and new ~= buf and self.items[1] then
+    self.visited = true
+    page.go_to(buf, self.items[1].id)
   end
 end
 

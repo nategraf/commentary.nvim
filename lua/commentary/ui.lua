@@ -123,7 +123,8 @@ local function border_rows(border)
   return (border == nil or border == "none" or border == "") and 0 or 2
 end
 
-local function setup_file_navigation(buf)
+--- Let files that a comment names open in another window than the comment's.
+function M.setup_file_navigation(buf)
   local function open_file_in_split()
     local comment_win = vim.api.nvim_get_current_win()
     local opened, err = pcall(vim.cmd, "wincmd f")
@@ -384,6 +385,9 @@ function M.show_comment_input(callback, context, title, initial_text, submit)
   local win_id = vim.api.nvim_get_current_win()
   local cursor = vim.api.nvim_win_get_cursor(win_id)
 
+  -- On a page, lines of the commented file mean nothing.
+  if vim.b.commentary_page then context = nil end
+
   -- Get selection range to position below it
   local mode = vim.fn.mode()
   local target_line = cursor[1]
@@ -568,7 +572,7 @@ function M.show_comment_input(callback, context, title, initial_text, submit)
       end
     end,
   })
-  setup_file_navigation(buf)
+  M.setup_file_navigation(buf)
   dedicate(win)
 
   -- Function to adjust window height based on content
@@ -908,7 +912,7 @@ function M.show_comment_list(comments, opts)
     vim.api.nvim_buf_set_lines(buf, 0, -1, false, (require("commentary.formatter").format_view(comments)))
     vim.bo[buf].modifiable = false
   end)
-  setup_file_navigation(buf)
+  M.setup_file_navigation(buf)
   dedicate(win)
 
   -- Setup keymaps

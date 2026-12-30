@@ -42,7 +42,8 @@ These are the default keys. |commentary-keymaps| tells how to change them.
 
     <Leader>rl              List all threads
     <Leader>rg              Fetch the comments of the pull request
-    <Leader>ro              Show the pull request and its discussion
+    <Leader>ro              Show the topics, and what waits for you
+    <Leader>rt              Start a topic, which is not about a file
     <Leader>rv              Finish the review: send the staged comments
     <Leader>rp              Preview the review, and edit it
     <Leader>ry              Copy the review to the clipboard
@@ -217,21 +218,36 @@ They are kept in `.commentary/remote`, which Git ignores. You can always
 delete the files there; to stop showing a pull request, delete its file
 and open the list.
 
-  The Overview page ~
-                                                         *commentary-overview*
-<Leader>ro shows a page about the work as a whole: the pull request, how many
-threads there are on the code, and the discussion. That is the description,
-the general comments, and the verdicts and summaries of reviews.
+  Topics and the Overview ~
+                                     *commentary-topics* *commentary-overview*
+A topic is a thread that is not about a line or a file: a question to an
+agent, a decision, a plan. <Leader>rt starts one from anywhere. The first line
+is its title. Otherwise it is a thread like others: in the list, for agents,
+and with the same keys.
+
+<Leader>ro shows the Overview: where the pull request stands, the topics, and
+the latest threads on the code, with two lines for each. A `●` is at those
+that wait for you, because someone else wrote last. They come first. On
+GitHub, that only goes for threads that you wrote in, and not for bots.
+
+    <CR>                    Open the topic, or go to the code of the thread
+    <Leader>rwh, j, k, l    Open it in a split on that side
+    <Leader>rt, <Leader>rc  Start a topic
+    <Leader>rr              Answer
+    ]r and [r               Go to the next or previous one
+    q                       Go back
+
+A topic opens at its latest comment, and shows new ones when you are at its
+end, so you can leave it open in a split while an agent works. There, ]r and
+[r go through its comments, and these keys work as well:
 
     <Tab> or za             Open or fold a long comment by a bot
-    ]r and [r               Go to the next or previous comment
-    q                       Leave the page
 
-Long comments by bots start folded to one line, with their first words, as
-some are reviews by agents. The page follows what is fetched meanwhile.
-
-The discussion is also one thread in the list, where <CR> opens the page at
-the latest comment. You cannot answer it from Neovim yet.
+The discussion of a pull request is a topic too: its description, general
+comments, and the verdicts and summaries of reviews. Long comments by bots
+start folded to one line, with their first words, as some are reviews by
+agents. Topics, and your answers to the discussion, stay here: they cannot be
+sent yet.
 
   Sending comments ~
                                                            *commentary-submit*
@@ -397,8 +413,12 @@ COMMANDS                                                 *commentary-commands*
                         lists threads with a staged comment.
 
                                                          *:CommentaryOverview*
-:CommentaryOverview     Show the pull request and its discussion, see
+:CommentaryOverview     Show the topics, and what waits for you, see
                         |commentary-overview|.
+
+                                                            *:CommentaryTopic*
+:CommentaryTopic        Start a topic, a thread that is not about a file, see
+                        |commentary-topics|.
 
                                                             *:CommentaryFetch*
 :CommentaryFetch [{pull}]
@@ -541,6 +561,7 @@ options with their defaults: >lua
         previous_comment = "[r",
         next_comment = "]r",
         list_comments = "<leader>rl",
+        new_topic = "<leader>rt",
         overview = "<leader>ro",
         fetch = "<leader>rg",
         preview = "<leader>rp",
@@ -723,6 +744,9 @@ list_comments({sort})                             *commentary.list_comments()*
 overview()                                             *commentary.overview()*
         |:CommentaryOverview|
 
+new_topic()                                           *commentary.new_topic()*
+        |:CommentaryTopic|
+
 fetch({pull})                                             *commentary.fetch()*
         |:CommentaryFetch|
 
@@ -800,6 +824,9 @@ HIGHLIGHT GROUPS                                       *commentary-highlights*
     *hl-CommentaryMarginMeta*     Comment             Their authors and times
     *hl-CommentaryMarginBar*      Comment             The bar beside them
     *hl-CommentaryMarginActive*   WarningMsg          The bar at the cursor
+    *hl-CommentaryPageHeading*    Title               Headings of the Overview
+    *hl-CommentaryPageDetail*     Comment             Its other lines
+    *hl-CommentaryPageWaiting*    WarningMsg          What waits for you
     *hl-CommentaryThreadCount*    Telescope's group   The number of comments
                                 for comments        in the list
 

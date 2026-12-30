@@ -39,7 +39,10 @@ function M.setup()
     callback = function(args)
       local changes = args.data or {}
       if changes.source ~= "editor" then
-        M.notify_added(changes.added or {})
+        -- News on a page that is open is on the screen already.
+        M.notify_added(vim.tbl_filter(function(comment)
+          return not require("commentary.page").is_visible("topic", comment.root, comment.thread_id)
+        end, changes.added or {}))
       end
     end,
     desc = "Notify when new code review comments are loaded",

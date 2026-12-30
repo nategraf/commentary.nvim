@@ -129,6 +129,11 @@ function M.start()
       if comment then require("telescope.actions").close(prompt) end
     end
   end
+  local is_topic = require("commentary.utils").is_topic
+  if comment and is_topic(comment) then
+    vim.notify("A topic is not about a place in a file", vim.log.levels.WARN)
+    return
+  end
   local threads = state.get_stored_threads()
   if comment and comment.source then
     vim.notify("A thread of a pull request cannot be reattached", vim.log.levels.WARN)
@@ -141,6 +146,9 @@ function M.start()
     end
     vim.notify("Thread no longer exists", vim.log.levels.WARN)
     return
+  end
+  for key, data in pairs(threads) do
+    if is_topic(data.root_comment) then threads[key] = nil end
   end
   vim.ui.select(require("commentary.list")._sort_thread_list(threads, "file"), {
     prompt = "Choose a thread to locate",

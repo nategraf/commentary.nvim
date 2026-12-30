@@ -9,7 +9,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 - `:CommentaryFetch` or `<leader>rg` shows the review comments of a pull request on GitHub with the others. They follow their code, and are fetched again in the background. They can be answered locally.
-- `:CommentaryOverview` or `<leader>ro` shows a page about the pull request, with its description, general comments, and the verdicts and summaries of reviews. Long comments by bots are folded. The discussion is also one thread in the list.
+- Topics: threads that are not about a file, such as a question to an agent or a plan. `:CommentaryTopic` or `<leader>rt` starts one, and its first line is the title. They open on a page that follows the conversation.
+- `:CommentaryOverview` or `<leader>ro` shows where the pull request stands, the topics, and the latest threads on the code, with those that wait for you first. The description, general comments and review summaries of a pull request are one topic, in which long comments by bots are folded. Answers to it stay local.
 - Comments can be sent to the pull request: `:CommentaryStage` (`<leader>ra`) marks them for a review, `:CommentaryFinish` (`<leader>rv`) submits it or leaves it as drafts, and `:CommentarySubmit` (`<leader>ru`) sends one alone. The list has `<C-a>`, `<C-e>` and `<C-y>` for this.
 - Staging a comment warns if it could not be sent, for example because it is too far from a change.
 - `:CommentaryList staged` lists only threads with staged comments.

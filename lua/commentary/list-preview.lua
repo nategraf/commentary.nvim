@@ -23,7 +23,7 @@ local latest = {} ---@type table<integer, { win: integer, first: integer, top: i
 ---@param first integer
 ---@return integer
 local function top_line(win, first)
-  local height = vim.api.nvim_win_get_height(win)
+  local height = vim.api.nvim_win_get_height(win) - vim.fn.getwininfo(win)[1].winbar
   local function fits(line)
     return vim.api.nvim_win_text_height(win, { start_row = line - 1, max_height = height + 1 }).all <= height
   end
@@ -33,6 +33,8 @@ local function top_line(win, first)
   end
   return first
 end
+
+M.top_line = top_line
 
 --- Scroll a preview to its latest comment, unless the user scrolled it since.
 local function scroll_to_latest(buf)

@@ -446,23 +446,49 @@ local function press(key)
   vim.api.nvim_feedkeys(vim.api.nvim_replace_termcodes(key, true, false, true), "xt", false)
 end
 
-T["the Overview page shows the discussion"] = function()
+local function key(action)
+  press((require("commentary.config").get("keymaps." .. action).key:gsub("<leader>", vim.g.mapleader or "\\")))
+end
+
+T["the Overview tells where the pull request stands"] = function()
   answer(discussed())
   fetch(7)
   eq(said("1 open thread, 5 general comments"), true)
   commentary.overview()
   local shown = text()
-  match(shown, "^# Add a line %(#7%)\n\nOpen by ann, into `main`, fetched ")
-  match(shown, "On the code: 1 open thread%. ")
-  match(shown, "## Discussion on GitHub %(5%)\n\n### ann %- [^\n]+\n\n## What it does\n")
+  match(shown, "^#7 Add a line\nOpen · ann into main · GitHub as of [^\n]+\nChanges requested by octocat\n\nTopics\n")
+  match(shown, "\n  Discussion of #7 %[GitHub%]\n    octocat, [^\n]+ · 5 comments · Requested changes\n")
+  match(shown, "\nOn the code\n  file.txt:3 %[GitHub%]\n    octocat, [^\n]+ · Why%?$")
+  -- Nothing of it is the user's, so nothing waits for them.
+  eq(shown:find("●", 1, true), nil)
+  eq(vim.bo.modifiable, false)
+  press("<CR>")
+  match(text(), "^# Add a line %(#7%)")
+  press("q")
+  eq(text(), shown)
+  press("]r<CR>")
+  vim.cmd("close") -- The thread, over its code
+  eq({ vim.api.nvim_buf_get_name(0), vim.api.nvim_win_get_cursor(0)[1] }, { project .. "/file.txt", 3 })
+end
+
+T["the discussion is a topic with folded bots"] = function()
+  answer(discussed())
+  fetch(7)
+  local threads = list._sort_thread_list(require("commentary.thread").build_thread_tree(state.get_comments()))
+  local topic = threads[2]
+  match(list._format_telescope_thread_entry(topic), "^Discussion of #7: %[5%] %[GitHub%] octocat: Requested changes$")
+  eq(sign_lines(), { 3 })
+  list._open_thread(topic.data)
+  local shown = text()
+  match(shown, "^# Add a line %(#7%)\n\n<https://github.com/o/r/pull/7>\n\nann, [^\n]+\n\n## What it does\n")
   match(shown, "\n▸ %*%*github%-actions %(bot%)%*%* %- [^\n]+: Review by an agent\n")
   match(shown, "\n### github%-actions %(bot%) %- [^\n]+\n\nShort\n.*\n%*%*Approved%*%*\n\nNice\n.*\n%*%*Requested changes%*%*$")
   eq(shown:find("Two", 1, true), nil)
-  eq(vim.bo.modifiable, false)
+  match(vim.api.nvim_get_current_line(), "^### octocat")
 
   -- A folded comment opens, and stays open when the page changes.
   vim.api.nvim_win_set_cursor(0, { 1, 0 })
-  press("2]r")
+  press("]r")
   match(vim.api.nvim_get_current_line(), "^▸")
   press("<Tab>")
   match(vim.api.nvim_get_current_line(), "^### ▾ github%-actions")
@@ -482,44 +508,23 @@ T["the Overview page shows the discussion"] = function()
   eq(vim.api.nvim_buf_get_name(0), project .. "/file.txt")
 end
 
-T["the discussion is one thread in the list"] = function()
-  answer(discussed())
-  fetch(7)
-  local threads = list._sort_thread_list(require("commentary.thread").build_thread_tree(state.get_comments()))
-  local topic = threads[2]
-  match(list._format_telescope_thread_entry(topic), "^Discussion of #7: %[5%] %[GitHub%] octocat: Requested changes$")
-  eq(sign_lines(), { 3 })
-  list._open_thread(topic.data)
-  match(vim.api.nvim_buf_get_name(0), "^commentary://overview/")
-  match(vim.api.nvim_get_current_line(), "^### octocat")
-  eq(vim.api.nvim_win_get_cursor(0)[1], #page() - 2)
-  list._jump_to_comment(threads[1].data.root_comment)
-  eq({ vim.api.nvim_buf_get_name(0), vim.api.nvim_win_get_cursor(0)[1] }, { project .. "/file.txt", 3 })
-end
-
-T["the Overview page cannot be answered or commented on yet"] = function()
+T["an answer to the discussion stays here"] = function()
   answer(discussed())
   fetch(7)
   commentary.overview()
-  press("]r")
-  require("commentary.ui").show_comment_input = function() error("should not ask") end
-  press(vim.api.nvim_replace_termcodes(require("commentary.config").get("keymaps.reply_comment").key
-    :gsub("<leader>", vim.g.mapleader or "\\"), true, false, true))
-  eq(said("cannot be answered from here yet"), true)
-  commentary.add_comment()
-  commentary.add_file_comment()
-  eq(said("cannot have new comments yet"), true)
-end
-
-T["the Overview page works without a pull request"] = function()
-  state.add_comment({ file = "file.txt", line_start = 1, line_end = 1, comment = "Mine" })
-  sync()
-  commentary.overview()
-  match(text(), "^# project\n\nNo pull request is shown")
-  match(text(), "On the code: 1 open thread%.")
-  vim.fn.chdir(original.cwd)
-  eq(require("commentary.workspace").root_for_buffer(0), project)
-  eq(vim.list_contains(require("commentary.workspace").roots(), project), true)
+  press("<CR>")
+  require("commentary.ui").show_comment_input = function(callback) callback("My answer") end
+  key("reply_comment")
+  match(text(), "\n### " .. vim.pesc(vim.fn.expand("$USER")) .. " %(not on GitHub%) %- [^\n]+\n\nMy answer$")
+  local own = vim.tbl_filter(function(item) return not item.source end, state.get_comments())[1]
+  match(require("commentary.forge").unsendable(own), "cannot be sent yet")
+  match(table.concat(vim.fn.readfile(vim.fn.glob(project .. "/.commentary/*.md")), "\n"), "^%-%-%-\nscope: topic\ntime: ")
+  -- With that, the discussion is the user's too, and an answer by someone else waits for them.
+  press("q")
+  eq(text():find("●", 1, true), nil)
+  answer(discussed({ general("G5", "And now?", "20:00", { createdAt = "2099-01-01T00:00:00Z" }) }))
+  fetch(7)
+  match(text(), "\nTopics · 1 waits for you\n● Discussion of #7 %[GitHub%]\n    octocat, [^\n]+ · 7 comments · And now%?\n")
 end
 
 T["long discussions are fetched in parts"] = function()

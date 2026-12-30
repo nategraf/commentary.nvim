@@ -70,7 +70,7 @@ end
 function M.display_file(comment)
   if M.is_topic(comment) then
     local elsewhere = comment.root and comment.root ~= M.get_project_root()
-    return (comment.title or "Topic") .. (elsewhere and " (" .. vim.fn.fnamemodify(comment.root, ":~:.") .. ")" or "")
+    return M.shorten(comment.title or M.topic_title(comment.comment), 60) .. (elsewhere and " (" .. vim.fn.fnamemodify(comment.root, ":~:.") .. ")" or "")
   end
   local file = comment.file or ""
   if not comment.root or file:sub(1, 1) == "/" or comment.root == M.get_project_root() then
@@ -84,6 +84,48 @@ end
 ---@return boolean
 function M.is_file_comment(comment)
   return comment.scope == "file"
+end
+
+--- Cut a text that is too long for one line.
+---@param text string
+---@param limit integer Characters
+---@return string
+function M.shorten(text, limit)
+  return vim.fn.strchars(text) > limit and vim.trim(vim.fn.strcharpart(text, 0, limit - 1)) .. "…" or text
+end
+
+--- The title of a topic: the first line of its first comment.
+---@param text string
+---@return string title
+---@return string rest The text below it
+function M.topic_title(text)
+  local line, rest = vim.trim(text):match("^([^\n]*)\n?(.*)$")
+  local title = vim.trim((line:gsub("^#+%s+", "")))
+  return title ~= "" and title or "Topic", vim.trim(rest)
+end
+
+--- Give the comments of topics the title of their topic, which is not stored.
+---@param comments table[] They are changed
+---@return table[] comments
+function M.with_titles(comments)
+  local titles = {}
+  for _, comment in ipairs(comments) do
+    if M.is_topic(comment) and not comment.parent_id then
+      titles[comment.id] = M.topic_title(comment.comment)
+    end
+  end
+  for _, comment in ipairs(next(titles) and comments or {}) do
+    comment.title = titles[comment.parent_id or comment.id]
+  end
+  return comments
+end
+
+--- Whether the user of this editor wrote a comment.
+---@param comment table
+---@return boolean
+function M.is_mine(comment)
+  if comment.source then return comment.mine == true end
+  return comment.author == nil or comment.author == vim.fn.expand("$USER")
 end
 
 --- Whether a comment is about the work as a whole. It has a title in place of a file.

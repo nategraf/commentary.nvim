@@ -183,6 +183,7 @@ require('commentary').setup({
     previous_comment = "[r",
     next_comment = "]r",
     list_comments = "<leader>rl",
+    new_topic = "<leader>rt",
     overview = "<leader>ro",
     fetch = "<leader>rg",
     preview = "<leader>rp",
@@ -319,7 +320,8 @@ end
 | `:CommentaryFileComment`     | `<leader>rf`   | Add a comment on the current file as a whole                |
 | `:CommentaryShowComment`     | `<leader>rs`   | Show comments at cursor position                            |
 | `:CommentaryList [sort]`     | `<leader>rl`   | List threads by `activity` or `file`                         |
-| `:CommentaryOverview`        | `<leader>ro`   | Show the pull request and its discussion                    |
+| `:CommentaryTopic`           | `<leader>rt`   | Start a topic: a thread that is not about a file            |
+| `:CommentaryOverview`        | `<leader>ro`   | Show the topics, and what waits for you                     |
 | `:CommentaryFetch [pull]`    | `<leader>rg`   | Fetch the review comments of a pull request                 |
 | `:CommentaryStage`           | `<leader>ra`   | Stage the comment at the cursor for a review, or unstage it |
 | `:CommentarySubmit`          | `<leader>ru`   | Send the comment at the cursor to the pull request alone    |
@@ -397,6 +399,16 @@ The preview buffer is fully editable. You can:
   someone else changed the same comment meanwhile, theirs stays and you are told.
 - Close with `<leader>q`
 
+### Topics and the Overview
+
+A topic is a thread that is not about a line or a file: a question to an agent, a
+decision, a plan. `<leader>rt` starts one from anywhere; its first line is the title.
+
+`<leader>ro` shows the Overview: where the pull request stands, the topics and the
+latest threads on the code. Those that wait for you come first, marked `●`. `<CR>`
+opens one. An open topic shows new comments as they come, so it can stay in a split
+while an agent works. See `:help commentary-topics`.
+
 ### Thread Discussions
 
 Comments automatically create discussion threads. You can:
@@ -469,9 +481,9 @@ from a fork; or name one, as in `:CommentaryFetch 123`. It needs
 - The threads are cached in `.commentary/remote/`, a file for each pull request, and
   fetched again in the background when they are older than `forge.refresh_seconds`.
   Git ignores that folder, and it can always be deleted. Each worktree has its own.
-- `:CommentaryOverview` (`<leader>ro`) shows the pull request with its description,
-  general comments, and the verdicts and summaries of reviews. Long comments by bots
-  are folded to one line, which `<Tab>` opens. The list has them as one thread.
+- `:CommentaryOverview` (`<leader>ro`) shows where the pull request stands. Its
+  description, general comments, and the verdicts and summaries of reviews are one
+  topic. Long comments by bots in it are folded to one line, which `<Tab>` opens.
 - Fetching and placing happens in a background process, so the editor never waits.
 
 To send comments, stage them with `<leader>ra` and finish the review with
@@ -589,7 +601,8 @@ require('commentary').setup({
 5. External tools can monitor the directory for new files
 
 A comment on a whole file has `scope: file` in its frontmatter in place of
-`line_start` and `line_end`. A file with neither is read that way too.
+`line_start` and `line_end`. A file with neither is read that way too. A topic has
+`scope: topic` and no `file`; its title is the first line of its first comment.
 
 #### Changes by Other Programs
 

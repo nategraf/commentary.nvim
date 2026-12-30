@@ -104,6 +104,8 @@ function M.comments(header, threads)
         url = comment.url,
         pending = comment.pending,
         bot = comment.bot,
+        mine = comment.mine,
+        verdict = comment.verdict,
         source = header.forge,
         settled = thread.resolved or nil,
         outdated = thread.outdated or nil,

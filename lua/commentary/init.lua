@@ -66,7 +66,11 @@ function M.setup(opts)
 
   vim.api.nvim_create_user_command("CommentaryOverview", function()
     M.overview()
-  end, { desc = "Show the pull request and its discussion" })
+  end, { desc = "Show the topics of the project, and what waits for you" })
+
+  vim.api.nvim_create_user_command("CommentaryTopic", function()
+    M.new_topic()
+  end, { desc = "Start a topic: a thread about the work as a whole" })
 
   vim.api.nvim_create_user_command("CommentaryFetch", function(args)
     M.fetch(args.args ~= "" and args.args or nil)
@@ -143,7 +147,8 @@ function M.setup(opts)
             show_comment_above = "Show comment in split above",
             show_comment_right = "Show comment in right split",
             list_comments = "List all comments",
-            overview = "Show the pull request and its discussion",
+            overview = "Show the topics, and what waits for you",
+            new_topic = "Start a topic",
             fetch = "Fetch the comments of the pull request",
             stage_comment = "Stage or unstage the comment at the cursor",
             submit_comment = "Send the comment at the cursor",
@@ -171,6 +176,7 @@ function M.setup(opts)
             show_comment_right = function() M.show_comment_at_cursor("right") end,
             list_comments = M.list_comments,
             overview = M.overview,
+            new_topic = M.new_topic,
             fetch = function() M.fetch() end,
             stage_comment = M.stage_comment_at_cursor,
             submit_comment = M.submit_comment_at_cursor,
@@ -370,6 +376,7 @@ end
 --- Add a comment at the current location
 ---@param context_lines number? Number of lines before/after to include
 function M.add_comment(context_lines)
+  if vim.b.commentary_page then return M.new_topic() end
   comment.add(context_lines)
 end
 
@@ -507,7 +514,15 @@ function M.list_comments(sort_mode)
   require("commentary.list").list_threads(sort_mode)
 end
 
---- Show the page about the work as a whole: the pull request and its discussion
+--- Start a topic: a thread about the work as a whole
+function M.new_topic()
+  local on_overview = vim.b.commentary_page == "overview" and vim.api.nvim_get_current_buf()
+  comment.add_topic(current_project(), on_overview and function(id)
+    require("commentary.overview").go_to(on_overview, id)
+  end)
+end
+
+--- Show the page about the work as a whole: its topics, and what waits for the user
 function M.overview()
   require("commentary.overview").open(current_project())
 end
@@ -549,7 +564,9 @@ function M.reattach_thread(first, last, suggest)
     return vim.api.nvim_buf_is_valid(bufnr) and vim.api.nvim_buf_get_changedtick(bufnr) == tick
       and vim.api.nvim_buf_get_name(bufnr) == name and vim.fn.getcwd() == cwd
   end
-  local threads = require("commentary.thread").build_thread_tree(state.get_local_comments())
+  local threads = require("commentary.thread").build_thread_tree(vim.tbl_filter(function(item)
+    return not utils.is_topic(item)
+  end, state.get_local_comments()))
   local choices = require("commentary.list")._sort_thread_list(threads, "file")
   vim.ui.select(choices, {
     prompt = "Attach thread to " .. utils.location(context),
@@ -583,10 +600,6 @@ end
 --- Reply to a specific comment's thread
 ---@param comment_data table Comment to reply to
 function M.reply_to_comment(comment_data)
-  if utils.is_topic(comment_data) then
-    vim.notify("The discussion of a pull request cannot be answered from here yet", vim.log.levels.WARN)
-    return
-  end
   local reply_id
   ui.show_comment_input(function(reply_text)
     if reply_text and reply_text ~= "" then
@@ -684,7 +697,7 @@ local function comment_picker_label(item)
   if #first_line > 50 then
     first_line = first_line:sub(1, 47) .. "..."
   end
-  local place = utils.is_file_comment(item) and "File" or string.format("Line %d-%d", item.line_start, item.line_end)
+  local place = utils.is_topic(item) and "Topic" or utils.is_file_comment(item) and "File" or string.format("Line %d-%d", item.line_start, item.line_end)
   return string.format("%s [%s]: %s", place, item.author and utils.author_label(item) or "unknown", first_line)
 end
 

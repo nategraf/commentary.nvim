@@ -124,6 +124,8 @@ end
 function M.unsendable(comment)
   if comment.source then
     return "This comment is on " .. comment.source .. " already"
+  elseif require("commentary.utils").is_topic(comment) then
+    return "Topics, and answers to the discussion of a pull request, cannot be sent yet"
   elseif comment.parent_id and not comment.reply_to then
     return "Only the first comment of a local thread can be sent, or an answer to a comment of the pull request"
   end

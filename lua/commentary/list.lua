@@ -235,7 +235,9 @@ local function thread_text(thread_data)
     return root.comment:match("^[^\n]*") or root.comment
   end
   local last = replies[#replies] or root
-  return last.author .. ": " .. utils.gist(last.comment)
+  -- The first line of a topic is its title, which is there already.
+  local text = last == root and not root.source and select(2, utils.topic_title(root.comment)) or last.comment
+  return (last.author or vim.fn.expand("$USER")) .. ": " .. utils.gist(text)
 end
 
 local function telescope_thread_entry_parts(thread_info)
@@ -294,7 +296,7 @@ end
 
 local function jump_to_comment(comment)
   if utils.is_topic(comment) then
-    require("commentary.overview").open(comment.root, comment)
+    require("commentary.topic").open(comment.root, comment.thread_id, { comment = comment.id })
     return true
   end
   if not anchor.is_attached(comment) then
@@ -325,9 +327,10 @@ local function jump_to_comment(comment)
 end
 
 local function open_thread(thread_data)
-  if utils.is_topic(thread_data.root_comment) then
-    local replies = thread_data.replies or {}
-    return jump_to_comment(replies[#replies] or thread_data.root_comment)
+  local root = thread_data.root_comment
+  if utils.is_topic(root) then
+    require("commentary.topic").open(root.root, root.thread_id)
+    return true
   end
   -- A missing location must not make the review itself inaccessible. Only
   -- attached threads navigate; detached threads open over the current buffer.
@@ -1055,6 +1058,9 @@ function M.list_threads(sort_mode)
     end
   end)
 end
+
+M.open_thread = open_thread
+M.label = anchor_label
 
 M._comment_to_qf_item = comment_to_qf_item
 M._jump_to_comment = jump_to_comment

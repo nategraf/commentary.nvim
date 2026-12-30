@@ -144,7 +144,7 @@ local function parse_comment_from_file(content, filename)
   if not scope and not frontmatter.line_start and not frontmatter.line_end then
     scope = "file"
   end
-  local on_file = scope == "file"
+  local has_lines = scope ~= "file" and scope ~= "topic"
 
   -- The commented lines, in a fence longer than any inside them.
   local context_lines, fence = {}, nil
@@ -186,8 +186,8 @@ local function parse_comment_from_file(content, filename)
         parent_id = #comments > 0 and base_id or nil,
         scope = scope,
         file = frontmatter.file or "",
-        line_start = not on_file and (tonumber(frontmatter.line_start) or 0) or nil,
-        line_end = not on_file and (tonumber(frontmatter.line_end) or 0) or nil,
+        line_start = has_lines and (tonumber(frontmatter.line_start) or 0) or nil,
+        line_end = has_lines and (tonumber(frontmatter.line_end) or 0) or nil,
         author = author or vim.fn.expand("$USER"),
         timestamp = parse_time(time) or os.time(),
         context_lines = context_lines,
@@ -211,7 +211,7 @@ local function parse_comment_from_file(content, filename)
   end
   finish()
   identify(comments, base_id)
-  return comments
+  return utils.with_titles(comments)
 end
 
 --- Format a thread as Markdown.
@@ -227,11 +227,13 @@ function M.format_thread_as_markdown(thread)
   local lines = { "---" }
   local function add(line) table.insert(lines, line) end
 
-  if root.scope == "file" then
-    add("scope: file")
+  if root.scope == "file" or root.scope == "topic" then
+    add("scope: " .. root.scope)
   end
-  add("file: " .. root.file)
-  if root.scope ~= "file" then
+  if root.scope ~= "topic" then
+    add("file: " .. root.file)
+  end
+  if root.scope ~= "file" and root.scope ~= "topic" then
     add("line_start: " .. root.line_start)
     add("line_end: " .. root.line_end)
   end

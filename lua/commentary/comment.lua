@@ -15,7 +15,8 @@ local ns_context = vim.api.nvim_create_namespace("commentary_context")
 ---@param context table? For the place of the input window
 ---@param title string?
 ---@param on_close fun()?
-local function ask(data, context, title, on_close)
+---@param on_added fun(id: string)?
+local function ask(data, context, title, on_close, on_added)
   local saved_id
   ui.show_comment_input(function(comment_text)
     if on_close then on_close() end
@@ -37,7 +38,8 @@ local function ask(data, context, title, on_close)
       utils.copy_to_clipboard(require("commentary.formatter").format({ comment_data }))
     end
 
-    vim.notify("Comment added to " .. utils.location(data))
+    vim.notify(utils.is_topic(data) and "Topic started" or "Comment added to " .. utils.location(data))
+    if saved_id and on_added then on_added(saved_id) end
     return saved_id ~= nil
   end, context, title)
 end
@@ -47,8 +49,8 @@ end
 ---@param bufnr integer
 ---@return boolean
 local function can_comment(bufnr)
-  if vim.b[bufnr].commentary_root then
-    vim.notify("The Overview page cannot have new comments yet", vim.log.levels.WARN)
+  if vim.b[bufnr].commentary_page then
+    vim.notify("This page is not a file", vim.log.levels.WARN)
     return false
   elseif vim.api.nvim_buf_get_name(bufnr):match("^fugitive:") then
     vim.notify("This is not the file itself, but a version of it in Git. Comment on the file, such as the right side "
@@ -99,6 +101,14 @@ function M.add_to_file()
   local file = utils.normalize_path(name, root)
   ask({ scope = "file", file = file, root = root, anchor = anchor.capture_file(bufnr, root) }, nil,
     " Comment on " .. vim.fn.fnamemodify(name, ":t") .. " (C-CR to submit) ")
+end
+
+--- Start a topic: a thread about the work as a whole
+---@param root string
+---@param on_added fun(id: string)?
+function M.add_topic(root, on_added)
+  ask({ scope = "topic", file = "", root = root }, nil, " New topic: the first line is its title (C-CR to submit) ",
+    nil, on_added)
 end
 
 -- Forward declarations

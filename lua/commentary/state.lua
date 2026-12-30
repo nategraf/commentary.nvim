@@ -122,7 +122,7 @@ local function combined_snapshot(space)
     local remote_root = joined[comment.thread_id]
     if remote_root then
       comment = vim.tbl_extend("force", comment, { parent_id = remote_root.id, reply_to = remote_root.thread_id })
-      for _, field in ipairs({ "thread_id", "scope", "file", "line_start", "line_end", "context_lines", "anchor",
+      for _, field in ipairs({ "thread_id", "scope", "title", "file", "line_start", "line_end", "context_lines", "anchor",
         "anchor_status", "anchor_reason", "anchor_resolved", "anchor_bufnr", "settled" }) do
         comment[field] = remote_root[field]
       end
@@ -376,7 +376,7 @@ function M.refresh_ui(comments)
   -- Update visual indicators (signs and virtual text)
   require("commentary.comment").update_indicators(comments)
 
-  require("commentary.overview").refresh(comments)
+  require("commentary.page").refresh(comments)
 end
 
 --- Sync state from storage and report loaded changes.
@@ -571,6 +571,14 @@ end
 function M.get_pull(root)
   local space = loaded_workspace(root)
   return space and space.remote and space.remote.pull
+end
+
+--- Whether the comments of a project were read
+---@param root string
+---@return boolean
+function M.is_loaded(root)
+  local space = loaded_workspace(root)
+  return space ~= nil and space.known ~= nil
 end
 
 --- Get a specific comment by ID

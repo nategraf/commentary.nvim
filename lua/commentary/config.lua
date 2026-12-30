@@ -148,7 +148,12 @@ local defaults = {
       mode = "n",
       key = "<leader>rl",
     },
-    -- Show the pull request and its discussion
+    -- Start a topic: a thread about the work as a whole
+    new_topic = {
+      mode = "n",
+      key = "<leader>rt",
+    },
+    -- Show the topics, and what waits for you
     overview = {
       mode = "n",
       key = "<leader>ro",
@@ -247,6 +252,9 @@ function M.setup(opts)
   vim.api.nvim_set_hl(0, "CommentaryFloat", { link = "Normal", default = true })
   local border = vim.api.nvim_get_hl(0, { name = "FloatBorder", link = false })
   vim.api.nvim_set_hl(0, "CommentaryFloatBorder", { fg = border.fg, default = true })
+  vim.api.nvim_set_hl(0, "CommentaryPageHeading", { link = "Title", default = true })
+  vim.api.nvim_set_hl(0, "CommentaryPageDetail", { link = "Comment", default = true })
+  vim.api.nvim_set_hl(0, "CommentaryPageWaiting", { link = "WarningMsg", default = true })
   vim.api.nvim_set_hl(0, "CommentaryMargin", { link = "Normal", default = true })
   vim.api.nvim_set_hl(0, "CommentaryMarginMeta", { link = "Comment", default = true })
   vim.api.nvim_set_hl(0, "CommentaryMarginBar", { link = "Comment", default = true })
