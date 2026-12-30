@@ -355,11 +355,10 @@ function M.finish(root)
       local author = other_author(comment)
       if author and not vim.list_contains(authors, author) then table.insert(authors, author) end
     end
-    local prompt = string.format("Review of %s, with %s%s%s%s%s:", name_of(pull), plural(count, "staged comment"),
+    local prompt = string.format("Review of %s, with %s%s%s%s:", name_of(pull), plural(count, "staged comment"),
       #authors > 0 and " (some by " .. table.concat(authors, ", ") .. ", sent under your name)" or "",
       drafts > 0 and " and " .. plural(drafts, "draft") .. " from " .. pull.forge or "",
-      others > 0 and ", without " .. others .. " for other pull requests" or "",
-      check.behind and "; it has newer commits than this one" or "")
+      others > 0 and ", without " .. others .. " for other pull requests" or "")
     local choices = vim.tbl_filter(function(outcome)
       return not (outcome.verdict and check.own) and (outcome.event ~= nil or count > 0)
     end, outcomes)

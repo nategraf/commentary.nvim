@@ -113,26 +113,29 @@ local function find_sent(pull, item, taken)
   end
 end
 
---- The commit that is reviewed: the checked out one, or the nearest one below local
---- commits. An unfinished review is about the newest commit, or cannot be used.
+--- The commit that is reviewed: always the newest one of the pull request, which has
+--- to be checked out, or be below local commits.
 ---
---- There is none if the checked out commit is not, or no longer, in the pull request.
---- The comments could go to where their code is in the newest commit, but the user
---- has not seen it there.
+--- From another commit, the comments could go to where their code is in the newest
+--- one, but the user has not seen it there. The forge would also take a comment on an
+--- older commit, but not with an unfinished review.
 ---@return string? commit
 ---@return string? problem
 local function reviewed_commit(root, provider, remote, pull)
+  local reason = "the checked out commit is not in the pull request, or not any more"
   local below = sync.git(root, { "rev-list", "--first-parent", "--max-count=50", "HEAD" }) or ""
   for _, commit in ipairs(vim.split(below, "\n", { trimempty = true })) do
-    if commit == pull.head or vim.list_contains(pull.commits, commit) then
-      return pull.review and pull.head or commit
+    if commit == pull.head then
+      return commit
+    elseif vim.list_contains(pull.commits, commit) then
+      reason = "the pull request has newer commits than the checked out one"
+      break
     elseif vim.list_contains(pull.former or {}, commit) then
       break
     end
   end
-  return nil, "the checked out commit is not in the pull request, or not any more. Check out its newest one and look "
-    .. "at your comments there first:\n  git fetch " .. remote .. " " .. provider.head_ref(pull.number)
-    .. " && git switch --detach FETCH_HEAD"
+  return nil, reason .. ". Check out its newest one and look at your comments there first:\n  git fetch " .. remote .. " "
+    .. provider.head_ref(pull.number) .. " && git switch --detach FETCH_HEAD"
 end
 
 --- Turn the comments of the editor into what the forge needs.
@@ -149,9 +152,8 @@ local function prepare(root, provider, remote, pull, commit, unplaced, comments)
       if stored.base_blob then table.insert(names, stored.base_blob) end
     end
   end
-  local has_commit, files, base = true, {}, nil
+  local files, base = {}, nil
   if #names > 0 then
-    has_commit = sync.git(root, { "cat-file", "-e", commit .. "^{commit}" }) ~= nil
     files = sync.read_files(root, names)
     base = sync.git(root, { "merge-base", pull.base, commit })
       or sync.git(root, { "merge-base", "refs/remotes/" .. remote .. "/" .. pull.base_name, commit })
@@ -184,9 +186,6 @@ local function prepare(root, provider, remote, pull, commit, unplaced, comments)
       end
     elseif not commit then
       problem = unplaced
-    elseif not has_commit then
-      problem = "this clone does not have the newest commit of the pull request; run\n  git fetch " .. remote .. " "
-        .. provider.head_ref(pull.number)
     elseif pull.review and pull.review.commit ~= pull.head then
       problem = "your unfinished review on " .. pull.forge
         .. " is about an older commit; finish or delete that review there first"
@@ -260,7 +259,7 @@ function M.send(request)
     end
   end
   local result = {
-    own = pull.own, behind = commit ~= pull.head or nil, problems = problems, sent = sent, drafts = drafts,
+    own = pull.own, problems = problems, sent = sent, drafts = drafts,
     waiting = #items,
   }
   if request.mode == "check" or #problems > 0 then

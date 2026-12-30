@@ -440,7 +440,7 @@ T["comments stay when the pull request is rewritten"] = function()
   messages = {}
   add(11, 11, "Late")
   wait(function() return said("Staged, but this cannot be sent as it is") and said(refusal) end)
-  -- Also not if a commit below the old one is still in it.
+  -- Also not if a commit below the old one is still in it, as that is not the newest.
   remote({ head = rewritten, commits = { base, rewritten } })
   messages = {}
   eq(finish("Approve"), nil)
@@ -459,6 +459,22 @@ T["comments stay when the pull request is rewritten"] = function()
   messages = {}
   finish("Comment")
   eq({ said(refusal), said("the pull request does not change this file") }, { false, true })
+end
+
+T["comments are only sent from the newest commit"] = function()
+  add(12, 12, "Mine")
+  local old = head
+  local newest = commit("other.txt", { "other" })
+  git("switch", "-q", "--detach", old)
+  remote({ head = newest, commits = { old, newest } })
+  eq(finish("Comment"), nil)
+  eq({ said("the pull request has newer commits than the checked out one"), change_names() }, { true, {} })
+  -- Local commits above it are fine: the newest one is part of what the user sees.
+  git("switch", "-q", "--detach", newest)
+  commit("local.txt", { "not pushed" })
+  settle()
+  finish("Comment")
+  eq({ #change_names(), remote().changes[1].input.commitOID }, { 1, newest })
 end
 
 T["a review needs a commit of the pull request, not just any that shows it"] = function()

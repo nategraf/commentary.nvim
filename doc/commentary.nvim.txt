@@ -272,14 +272,15 @@ Once a comment is sent, GitHub owns it: the local one is removed, and it is
 shown as a comment from GitHub that you cannot change here. That also goes for
 drafts, which are labeled `pending`.
 
-Comments go to the lines of the checked out commit, or of the nearest one
-below that is in the pull request. If one cannot be placed there, for example
-because its lines are not committed or far from any change, nothing is sent,
-and a message tells which and why.
+Comments go to the newest commit of the pull request, so that has to be
+checked out, or be below local commits. Otherwise nothing is sent, as you
+would comment on code that you have not seen: check it out first, and look at
+your comments there. A message has the commands. Only answers can be sent
+alone meanwhile.
 
-If the pull request was rewritten and does not have the checked out commit any
-more, nothing is sent either: check out its newest commit first, and look at
-your comments there. Only answers to comments can be sent alone meanwhile.
+If a comment cannot be placed in that commit, for example because its lines
+are not committed or far from any change, nothing is sent, and a message tells
+which and why.
 
 Staging already warns about that, by what was fetched last.
 
