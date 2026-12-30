@@ -107,13 +107,23 @@ function M.find(repository, commits)
   return {}
 end
 
-local comment_fields = "id fullDatabaseId body createdAt url state isMinimized minimizedReason viewerDidAuthor author{login} "
-  .. "originalCommit{oid} diffHunk"
+local any_fields = "id fullDatabaseId body createdAt url isMinimized minimizedReason viewerDidAuthor author{__typename login} "
+local comment_fields = any_fields .. "state originalCommit{oid} diffHunk"
+
+-- What is said about the pull request as a whole
+local discussion_fields = "comments(first:100,after:$comments){pageInfo{hasNextPage endCursor} nodes{" .. any_fields .. "}} "
+  .. "summaries:reviews(first:100,after:$reviews,states:[APPROVED,CHANGES_REQUESTED,COMMENTED,DISMISSED]){"
+  .. "pageInfo{hasNextPage endCursor} nodes{" .. any_fields .. "state submittedAt}}"
+
+local discussion_query = "query($owner:String!,$name:String!,$number:Int!,$comments:String,$reviews:String){"
+  .. "repository(owner:$owner,name:$name){pullRequest(number:$number){" .. discussion_fields .. "}}}"
 
 local pull_query = [[
-query($owner:String!,$name:String!,$number:Int!,$after:String,$first:Boolean!){
+query($owner:String!,$name:String!,$number:Int!,$after:String,$first:Boolean!,$comments:String,$reviews:String){
   repository(owner:$owner,name:$name){pullRequest(number:$number){
     id number title url state headRefOid baseRefOid baseRefName viewerDidAuthor
+    body createdAt author{__typename login}
+    ... @include(if:$first){]] .. discussion_fields .. [[}
     reviews(states:PENDING,first:5){nodes{id viewerDidAuthor commit{oid}}}
     commits(last:100) @include(if:$first){nodes{commit{oid}}}
     reviewThreads(first:50,after:$after){
@@ -158,11 +168,57 @@ local function convert_comment(comment)
     url = comment.url,
     pending = comment.state == "PENDING" or nil,
     mine = comment.viewerDidAuthor or nil,
+    bot = comment.author and comment.author.__typename == "Bot" or nil,
     rest_id = comment.fullDatabaseId and tostring(comment.fullDatabaseId),
   }
 end
 
---- Fetch a pull request with its review threads.
+local verdicts = { APPROVED = "Approved", CHANGES_REQUESTED = "Requested changes", DISMISSED = "Review dismissed" }
+
+--- What is said about a pull request as a whole, as one thread: its description, the
+--- comments below that, and the summaries of reviews.
+---@param repository CommentaryForgeRepository
+---@param page table The first answer about the pull request
+---@return table?
+local function discussion(repository, page)
+  local comments = {}
+  if vim.trim(page.body or "") ~= "" then
+    table.insert(comments, convert_comment({ id = page.id, body = page.body, createdAt = page.createdAt, url = page.url,
+      author = page.author, viewerDidAuthor = page.viewerDidAuthor }))
+  end
+  local more = page
+  while more do
+    for _, comment in ipairs(more.comments.nodes) do
+      table.insert(comments, convert_comment(comment))
+    end
+    for _, review in ipairs(more.summaries.nodes) do
+      local verdict, text = verdicts[review.state], vim.trim(review.body or "")
+      -- Without either, it only has comments on the code.
+      if verdict or text ~= "" then
+        local comment = convert_comment(review)
+        comment.timestamp = parse_time(review.submittedAt or review.createdAt)
+        if verdict then
+          comment.comment = "**" .. verdict .. "**" .. (text ~= "" and "\n\n" .. comment.comment or "")
+        end
+        table.insert(comments, comment)
+      end
+    end
+    local next_comments, next_reviews = more.comments.pageInfo, more.summaries.pageInfo
+    more = (next_comments.hasNextPage or next_reviews.hasNextPage) and read(discussion_query, {
+      owner = repository.owner, name = repository.name, number = page.number,
+      comments = next_comments.endCursor, reviews = next_reviews.endCursor,
+    }).repository.pullRequest or nil
+  end
+  if #comments == 0 then return nil end
+  local position = {}
+  for index, comment in ipairs(comments) do position[comment] = index end
+  table.sort(comments, function(a, b)
+    return a.timestamp < b.timestamp or (a.timestamp == b.timestamp and position[a] < position[b])
+  end)
+  return { id = page.id .. "-discussion", scope = "topic", title = "Discussion of #" .. page.number, comments = comments }
+end
+
+--- Fetch a pull request with its review threads and discussion.
 ---@param repository CommentaryForgeRepository
 ---@param number integer
 ---@return CommentaryForgePull
@@ -188,7 +244,8 @@ function M.fetch(repository, number)
         base = page.baseRefOid,
         base_name = page.baseRefName,
         own = page.viewerDidAuthor or nil,
-        threads = {},
+        author = page.author and page.author.login or "ghost",
+        threads = { discussion(repository, page) },
       }
       for _, review in ipairs(page.reviews.nodes) do
         if review.viewerDidAuthor then

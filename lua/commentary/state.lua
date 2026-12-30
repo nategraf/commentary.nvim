@@ -376,7 +376,7 @@ function M.refresh_ui(comments)
   -- Update visual indicators (signs and virtual text)
   require("commentary.comment").update_indicators(comments)
 
-  -- Future: Update other UI elements like statusline, floating windows, etc.
+  require("commentary.overview").refresh(comments)
 end
 
 --- Sync state from storage and report loaded changes.

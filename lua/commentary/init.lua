@@ -64,6 +64,10 @@ function M.setup(opts)
     end,
   })
 
+  vim.api.nvim_create_user_command("CommentaryOverview", function()
+    M.overview()
+  end, { desc = "Show the pull request and its discussion" })
+
   vim.api.nvim_create_user_command("CommentaryFetch", function(args)
     M.fetch(args.args ~= "" and args.args or nil)
   end, { desc = "Fetch the review comments of a pull request", nargs = "?" })
@@ -139,6 +143,7 @@ function M.setup(opts)
             show_comment_above = "Show comment in split above",
             show_comment_right = "Show comment in right split",
             list_comments = "List all comments",
+            overview = "Show the pull request and its discussion",
             fetch = "Fetch the comments of the pull request",
             stage_comment = "Stage or unstage the comment at the cursor",
             submit_comment = "Send the comment at the cursor",
@@ -165,6 +170,7 @@ function M.setup(opts)
             show_comment_above = function() M.show_comment_at_cursor("above") end,
             show_comment_right = function() M.show_comment_at_cursor("right") end,
             list_comments = M.list_comments,
+            overview = M.overview,
             fetch = function() M.fetch() end,
             stage_comment = M.stage_comment_at_cursor,
             submit_comment = M.submit_comment_at_cursor,
@@ -501,6 +507,11 @@ function M.list_comments(sort_mode)
   require("commentary.list").list_threads(sort_mode)
 end
 
+--- Show the page about the work as a whole: the pull request and its discussion
+function M.overview()
+  require("commentary.overview").open(current_project())
+end
+
 --- Fetch the review comments of a pull request, to show them with the others
 ---@param pull? integer|string Its number or address; defaults to the one of the checked out commit
 function M.fetch(pull)
@@ -572,6 +583,10 @@ end
 --- Reply to a specific comment's thread
 ---@param comment_data table Comment to reply to
 function M.reply_to_comment(comment_data)
+  if utils.is_topic(comment_data) then
+    vim.notify("The discussion of a pull request cannot be answered from here yet", vim.log.levels.WARN)
+    return
+  end
   local reply_id
   ui.show_comment_input(function(reply_text)
     if reply_text and reply_text ~= "" then

@@ -85,6 +85,7 @@ end
 ---@param root string
 ---@param pull CommentaryForgePull
 local function anchor_threads(root, pull)
+  local on_code = vim.tbl_filter(function(thread) return thread.scope ~= "topic" end, pull.threads)
   local wanted, names = {}, {}
   local function places(thread)
     local result = {}
@@ -98,7 +99,7 @@ local function anchor_threads(root, pull)
     add(thread.original, thread.original_commit)
     return result
   end
-  for _, thread in ipairs(pull.threads) do
+  for _, thread in ipairs(on_code) do
     for _, place in ipairs(thread.old_side and {} or places(thread)) do
       if not wanted[place.name] then
         wanted[place.name] = true
@@ -108,7 +109,7 @@ local function anchor_threads(root, pull)
   end
   local files = read_files(root, names)
 
-  for _, thread in ipairs(pull.threads) do
+  for _, thread in ipairs(on_code) do
     local range = not thread.outdated and thread.current or thread.original or thread.current
     local placed = { version = 1, path = thread.path }
     thread.file = thread.path
@@ -209,9 +210,10 @@ function M.fetch(request)
   local old_threads = old and cache.threads(old) or {}
   local pull = M.update(request, provider, repository, number, asked and { commits[1] } or {})
 
-  local result = { forge = pull.forge, number = pull.number, title = pull.title, threads = #pull.threads, open = 0 }
-  local seen = {}
+  local result = { forge = pull.forge, number = pull.number, title = pull.title, threads = 0, open = 0, general = 0 }
+  local seen, had_discussion = {}, false
   for _, thread in ipairs(old_threads) do
+    had_discussion = had_discussion or thread.scope == "topic"
     for _, comment in ipairs(thread.comments) do seen[comment.id] = true end
   end
   result.new = old and 0 or nil
@@ -219,9 +221,16 @@ function M.fetch(request)
     result.moved = vim.list_contains(pull.commits, old.head) and "It has new commits" or "Its commits were rewritten"
   end
   for _, thread in ipairs(pull.threads) do
-    result.open = result.open + (thread.resolved and 0 or 1)
+    local topic = thread.scope == "topic"
+    if topic then
+      result.general = #thread.comments
+    else
+      result.threads = result.threads + 1
+      result.open = result.open + (thread.resolved and 0 or 1)
+    end
     for _, comment in ipairs(thread.comments) do
-      if old and not seen[comment.id] and not comment.mine then result.new = result.new + 1 end
+      -- A cache from before discussions were fetched does not tell what is new there.
+      if old and (had_discussion or old.author or not topic) and not seen[comment.id] and not comment.mine then result.new = result.new + 1 end
     end
   end
   return result

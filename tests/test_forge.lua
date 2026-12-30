@@ -70,6 +70,9 @@ local function pull(threads, fields, after)
     number = 7, title = "Add a line", url = "https://github.com/o/r/pull/7", state = "OPEN", headRefOid = head,
     commits = { nodes = { { commit = { oid = head } } } },
     id = "PR", baseRefOid = first, baseRefName = "main", viewerDidAuthor = false, reviews = { nodes = {} },
+    body = "", createdAt = "2026-12-16T11:00:00Z", author = { login = "octocat" },
+    comments = { pageInfo = { hasNextPage = false }, nodes = {} },
+    summaries = { pageInfo = { hasNextPage = false }, nodes = {} },
     reviewThreads = { pageInfo = { hasNextPage = after ~= nil, endCursor = after }, nodes = threads },
   }, fields or {}) } }
 end
@@ -402,6 +405,131 @@ T["comments of a pull request work with one storage for all projects, and with m
     eq(by_id("C1").line_start, 3)
   end
   eq(#vim.fn.readdir(directory .. "/reviews/remote"), 2)
+end
+
+local function general(id, body, time, fields)
+  return vim.tbl_extend("force", { id = id, body = body, createdAt = "2026-12-16T" .. time .. ":00Z", url = "u",
+    isMinimized = false, viewerDidAuthor = false, author = { login = "octocat", __typename = "User" } }, fields or {})
+end
+
+local function nodes(items, after)
+  return { pageInfo = { hasNextPage = after ~= nil, endCursor = after }, nodes = items }
+end
+
+local bot = { login = "github-actions", __typename = "Bot" }
+
+--- A pull request with a discussion.
+local function discussed(extra)
+  return pull({ thread("T1", 2, { comment("C1", "Why?") }) }, {
+    body = "<!-- template -->\n## What it does", author = { login = "ann" },
+    comments = nodes(vim.list_extend({
+      general("G1", "<!-- marker -->\n### Review by an agent\n\nOne\n\nTwo", "12:00", { author = bot }),
+      general("G2", "Short", "12:30", { author = bot }),
+    }, extra or {})),
+    summaries = nodes({
+      general("R1", "Nice", "10:00", { state = "APPROVED", submittedAt = "2026-12-16T13:00:00Z" }),
+      general("R2", "", "14:00", { state = "COMMENTED" }),
+      general("R3", "", "14:30", { state = "CHANGES_REQUESTED" }),
+    }),
+  })
+end
+
+local function page()
+  return vim.api.nvim_buf_get_lines(0, 0, -1, false)
+end
+
+local function text()
+  return table.concat(page(), "\n")
+end
+
+local function press(key)
+  vim.api.nvim_feedkeys(vim.api.nvim_replace_termcodes(key, true, false, true), "xt", false)
+end
+
+T["the Overview page shows the discussion"] = function()
+  answer(discussed())
+  fetch(7)
+  eq(said("1 open thread, 5 general comments"), true)
+  commentary.overview()
+  local shown = text()
+  match(shown, "^# Add a line %(#7%)\n\nOpen by ann, into `main`, fetched ")
+  match(shown, "On the code: 1 open thread%. ")
+  match(shown, "## Discussion on GitHub %(5%)\n\n### ann %- [^\n]+\n\n## What it does\n")
+  match(shown, "\n▸ %*%*github%-actions %(bot%)%*%* %- [^\n]+: Review by an agent\n")
+  match(shown, "\n### github%-actions %(bot%) %- [^\n]+\n\nShort\n.*\n%*%*Approved%*%*\n\nNice\n.*\n%*%*Requested changes%*%*$")
+  eq(shown:find("Two", 1, true), nil)
+  eq(vim.bo.modifiable, false)
+
+  -- A folded comment opens, and stays open when the page changes.
+  vim.api.nvim_win_set_cursor(0, { 1, 0 })
+  press("2]r")
+  match(vim.api.nvim_get_current_line(), "^▸")
+  press("<Tab>")
+  match(vim.api.nvim_get_current_line(), "^### ▾ github%-actions")
+  match(text(), "\nTwo\n")
+  press("]r]r")
+  local line = vim.api.nvim_get_current_line()
+  match(line, "^### octocat")
+  answer(discussed({ general("G0", "Early\nremark", "11:30") }))
+  fetch(7)
+  eq(said("1 new comment"), true)
+  match(text(), "\nremark\n")
+  match(text(), "\nTwo\n")
+  eq(vim.api.nvim_get_current_line(), line)
+  press("[r[rza")
+  eq(text():find("Two", 1, true), nil)
+  press("q")
+  eq(vim.api.nvim_buf_get_name(0), project .. "/file.txt")
+end
+
+T["the discussion is one thread in the list"] = function()
+  answer(discussed())
+  fetch(7)
+  local threads = list._sort_thread_list(require("commentary.thread").build_thread_tree(state.get_comments()))
+  local topic = threads[2]
+  match(list._format_telescope_thread_entry(topic), "^Discussion of #7: %[5%] %[GitHub%] octocat: Requested changes$")
+  eq(sign_lines(), { 3 })
+  list._open_thread(topic.data)
+  match(vim.api.nvim_buf_get_name(0), "^commentary://overview/")
+  match(vim.api.nvim_get_current_line(), "^### octocat")
+  eq(vim.api.nvim_win_get_cursor(0)[1], #page() - 2)
+  list._jump_to_comment(threads[1].data.root_comment)
+  eq({ vim.api.nvim_buf_get_name(0), vim.api.nvim_win_get_cursor(0)[1] }, { project .. "/file.txt", 3 })
+end
+
+T["the Overview page cannot be answered or commented on yet"] = function()
+  answer(discussed())
+  fetch(7)
+  commentary.overview()
+  press("]r")
+  require("commentary.ui").show_comment_input = function() error("should not ask") end
+  press(vim.api.nvim_replace_termcodes(require("commentary.config").get("keymaps.reply_comment").key
+    :gsub("<leader>", vim.g.mapleader or "\\"), true, false, true))
+  eq(said("cannot be answered from here yet"), true)
+  commentary.add_comment()
+  commentary.add_file_comment()
+  eq(said("cannot have new comments yet"), true)
+end
+
+T["the Overview page works without a pull request"] = function()
+  state.add_comment({ file = "file.txt", line_start = 1, line_end = 1, comment = "Mine" })
+  sync()
+  commentary.overview()
+  match(text(), "^# project\n\nNo pull request is shown")
+  match(text(), "On the code: 1 open thread%.")
+  vim.fn.chdir(original.cwd)
+  eq(require("commentary.workspace").root_for_buffer(0), project)
+  eq(vim.list_contains(require("commentary.workspace").roots(), project), true)
+end
+
+T["long discussions are fetched in parts"] = function()
+  local data = discussed()
+  data.repository.pullRequest.comments.pageInfo = { hasNextPage = true, endCursor = "next" }
+  answer(data, { repository = { pullRequest = { comments = nodes({ general("G9", "Last", "20:00") }), summaries = nodes({}) } } })
+  fetch(7)
+  eq(questions()[2].variables.comments, "next")
+  local general_comments = vim.tbl_filter(function(item) return item.scope == "topic" end, state.get_comments())
+  eq({ #general_comments, general_comments[6].comment }, { 6, "Last" })
 end
 
 return T

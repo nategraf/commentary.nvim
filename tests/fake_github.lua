@@ -123,5 +123,8 @@ finish({ data = { repository = { pullRequest = {
   headRefOid = state.head, baseRefOid = state.base, baseRefName = "main", viewerDidAuthor = state.own or false,
   commits = { nodes = vim.tbl_map(function(oid) return { commit = { oid = oid } } end, state.commits) },
   reviews = { nodes = { state.review } },
+  body = "", createdAt = "2026-12-16T11:00:00Z", author = { login = "octocat" },
+  comments = { pageInfo = { hasNextPage = false }, nodes = {} },
+  summaries = { pageInfo = { hasNextPage = false }, nodes = {} },
   reviewThreads = { pageInfo = { hasNextPage = false }, nodes = threads },
 } } } })

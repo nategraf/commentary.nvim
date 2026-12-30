@@ -47,7 +47,10 @@ end
 ---@param bufnr integer
 ---@return boolean
 local function can_comment(bufnr)
-  if vim.api.nvim_buf_get_name(bufnr):match("^fugitive:") then
+  if vim.b[bufnr].commentary_root then
+    vim.notify("The Overview page cannot have new comments yet", vim.log.levels.WARN)
+    return false
+  elseif vim.api.nvim_buf_get_name(bufnr):match("^fugitive:") then
     vim.notify("This is not the file itself, but a version of it in Git. Comment on the file, such as the right side "
       .. "of the diff", vim.log.levels.WARN)
     return false

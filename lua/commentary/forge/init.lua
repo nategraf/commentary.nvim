@@ -24,6 +24,9 @@ local function describe(result)
   if result.threads > result.open then
     text = text .. string.format(", %d resolved", result.threads - result.open)
   end
+  if (result.general or 0) > 0 then
+    text = text .. ", " .. plural(result.general, "general comment")
+  end
   return text .. ((result.new or 0) > 0 and ", " .. plural(result.new, "new comment") or "")
     .. (result.moved and "\n" .. result.moved or "")
 end

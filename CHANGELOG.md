@@ -9,10 +9,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 - `:CommentaryFetch` or `<leader>rg` shows the review comments of a pull request on GitHub with the others. They follow their code, and are fetched again in the background. They can be answered locally.
+- `:CommentaryOverview` or `<leader>ro` shows a page about the pull request, with its description, general comments, and the verdicts and summaries of reviews. Long comments by bots are folded. The discussion is also one thread in the list.
 - Comments can be sent to the pull request: `:CommentaryStage` (`<leader>ra`) marks them for a review, `:CommentaryFinish` (`<leader>rv`) submits it or leaves it as drafts, and `:CommentarySubmit` (`<leader>ru`) sends one alone. The list has `<C-a>`, `<C-e>` and `<C-y>` for this.
 - Staging a comment warns if it could not be sent, for example because it is too far from a change.
 - `:CommentaryList staged` lists only threads with staged comments.
-- A comment on the left side of a Fugitive diff goes to the same line of the file in the work tree. If that line changed, a message says so.
+- Commenting on an older version of a file, such as the left side of a Fugitive diff, is refused with a message.
 - Where you choose one of several threads, the author, the number of replies and what is staged are shown.
 - Comments on a file as a whole, with `:CommentaryFileComment` or `<leader>rf`. They have threads like others, follow the file through renames, and are reached with the usual keys from line 1.
 - Replies have IDs that are stored with them, so a reply stays the same one when others are added, moved, or deleted in the file. Older review files get IDs when their thread is next changed. Older versions of the plugin show the hidden line with the ID as part of the text, and keep it.

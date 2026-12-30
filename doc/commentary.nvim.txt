@@ -42,6 +42,7 @@ These are the default keys. |commentary-keymaps| tells how to change them.
 
     <Leader>rl              List all threads
     <Leader>rg              Fetch the comments of the pull request
+    <Leader>ro              Show the pull request and its discussion
     <Leader>rv              Finish the review: send the staged comments
     <Leader>rp              Preview the review, and edit it
     <Leader>ry              Copy the review to the clipboard
@@ -214,8 +215,23 @@ ones.
 
 They are kept in `.commentary/remote`, which Git ignores. You can always
 delete the files there; to stop showing a pull request, delete its file
-and open the list. General comments on a pull request, and the summaries of
-reviews, are not fetched.
+and open the list.
+
+  The Overview page ~
+                                                         *commentary-overview*
+<Leader>ro shows a page about the work as a whole: the pull request, how many
+threads there are on the code, and the discussion. That is the description,
+the general comments, and the verdicts and summaries of reviews.
+
+    <Tab> or za             Open or fold a long comment by a bot
+    ]r and [r               Go to the next or previous comment
+    q                       Leave the page
+
+Long comments by bots start folded to one line, with their first words, as
+some are reviews by agents. The page follows what is fetched meanwhile.
+
+The discussion is also one thread in the list, where <CR> opens the page at
+the latest comment. You cannot answer it from Neovim yet.
 
   Sending comments ~
                                                            *commentary-submit*
@@ -380,6 +396,10 @@ COMMANDS                                                 *commentary-commands*
                         default is `integrations.thread_sort`. "staged" only
                         lists threads with a staged comment.
 
+                                                         *:CommentaryOverview*
+:CommentaryOverview     Show the pull request and its discussion, see
+                        |commentary-overview|.
+
                                                             *:CommentaryFetch*
 :CommentaryFetch [{pull}]
                         Fetch the review comments of a pull request. {pull} is
@@ -521,6 +541,7 @@ options with their defaults: >lua
         previous_comment = "[r",
         next_comment = "]r",
         list_comments = "<leader>rl",
+        overview = "<leader>ro",
         fetch = "<leader>rg",
         preview = "<leader>rp",
         copy = "<leader>ry",
@@ -698,6 +719,9 @@ previous_comment()                             *commentary.previous_comment()*
 list_comments({sort})                             *commentary.list_comments()*
         |:CommentaryList|. {sort} can also be a function, as for
         |commentary-integrations.thread_sort|.
+
+overview()                                             *commentary.overview()*
+        |:CommentaryOverview|
 
 fetch({pull})                                             *commentary.fetch()*
         |:CommentaryFetch|

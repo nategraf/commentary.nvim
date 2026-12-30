@@ -42,17 +42,19 @@ function M.root_for(path)
   return utils.find_git_root(path) or utils.get_project_root()
 end
 
---- The project of the file in a buffer, or of the current directory when the
---- buffer is not a file.
+--- The project of the file or Overview page in a buffer, or of the current directory
+--- when it is neither.
 ---@param bufnr integer
 ---@return string root
 function M.root_for_buffer(bufnr)
+  local page_root = vim.b[bufnr].commentary_root
+  if page_root then return page_root end
   local name = vim.bo[bufnr].buftype == "" and vim.api.nvim_buf_get_name(bufnr) or ""
   return M.root_for(name)
 end
 
 --- Projects in use: the one of the current directory first, then those of the
---- open files.
+--- open files and pages.
 ---@return string[] roots
 function M.roots()
   local roots = { utils.get_project_root() }
@@ -61,7 +63,8 @@ function M.roots()
   end
   local seen = { [roots[1]] = true }
   for _, bufnr in ipairs(vim.api.nvim_list_bufs()) do
-    if vim.bo[bufnr].buftype == "" and (vim.bo[bufnr].buflisted or #vim.fn.win_findbuf(bufnr) > 0) then
+    local file, page = vim.bo[bufnr].buftype == "", vim.b[bufnr].commentary_root ~= nil
+    if (file and vim.bo[bufnr].buflisted) or ((file or page) and #vim.fn.win_findbuf(bufnr) > 0) then
       local root = M.root_for_buffer(bufnr)
       if not seen[root] then
         seen[root] = true

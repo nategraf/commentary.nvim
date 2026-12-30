@@ -6,7 +6,9 @@ local state = require("commentary.state")
 local utils = require("commentary.utils")
 local preview = require("commentary.list-preview")
 
+--- The path of the commented file. A topic has none.
 local function absolute_file(comment)
+  if utils.is_topic(comment) then return nil end
   return anchor.absolute_file(comment.file, comment.root)
 end
 
@@ -201,7 +203,7 @@ local function anchor_label(comment)
   if comment.source then table.insert(labels, comment.source) end
   if utils.is_staged(comment) then table.insert(labels, "staged") end
   if comment.pending then table.insert(labels, "pending") end
-  local status = comment.anchor_status
+  local status = not utils.is_topic(comment) and comment.anchor_status
   if comment.settled then
     -- The rest does not matter any more, and leaves less room for the text.
     table.insert(labels, "resolved")
@@ -226,17 +228,27 @@ local function thread_count_label(thread_data)
   return count > 1 and string.format("[%d] ", count) or ""
 end
 
+--- One line about a thread: how it starts, or for a topic, what was said last.
+local function thread_text(thread_data)
+  local root, replies = thread_data.root_comment, thread_data.replies or {}
+  if not utils.is_topic(root) then
+    return root.comment:match("^[^\n]*") or root.comment
+  end
+  local last = replies[#replies] or root
+  return last.author .. ": " .. utils.gist(last.comment)
+end
+
 local function telescope_thread_entry_parts(thread_info)
   local root = thread_info.data.root_comment
   local filename = vim.fn.fnamemodify(utils.display_file(root), ":~:.")
   local line = utils.line_label(root)
-  local text = root.comment:match("^[^\n]*") or root.comment
-  return filename, line, thread_count_label(thread_info.data), thread_label(thread_info.data) .. text
+  return filename, line, thread_count_label(thread_info.data),
+    thread_label(thread_info.data) .. thread_text(thread_info.data)
 end
 
 local function format_telescope_thread_entry(thread_info)
   local filename, line, count, text = telescope_thread_entry_parts(thread_info)
-  if utils.is_file_comment(thread_info.data.root_comment) then
+  if not utils.has_lines(thread_info.data.root_comment) then
     return string.format("%s: %s%s", filename, count, text)
   end
   return string.format("%s:%s: %s%s", filename, line, count, text)
@@ -257,7 +269,7 @@ local function make_telescope_thread_displayer(entry_display)
     local filename, line, count, text = telescope_thread_entry_parts(entry.value)
     return displayer({
       { filename .. ":", "TelescopeResultsIdentifier" },
-      { utils.is_file_comment(entry.value.data.root_comment) and " " or line .. ": ", "TelescopeResultsNumber" },
+      { utils.has_lines(entry.value.data.root_comment) and line .. ": " or " ", "TelescopeResultsNumber" },
       { count, "CommentaryThreadCount" },
       { text, "TelescopeResultsComment" },
     })
@@ -281,6 +293,10 @@ local function stage_telescope_threads(prompt_bufnr)
 end
 
 local function jump_to_comment(comment)
+  if utils.is_topic(comment) then
+    require("commentary.overview").open(comment.root, comment)
+    return true
+  end
   if not anchor.is_attached(comment) then
     vim.notify(
       string.format("Comment anchor is %s; reattachment is required", comment.anchor_status or "unresolved"),
@@ -309,6 +325,10 @@ local function jump_to_comment(comment)
 end
 
 local function open_thread(thread_data)
+  if utils.is_topic(thread_data.root_comment) then
+    local replies = thread_data.replies or {}
+    return jump_to_comment(replies[#replies] or thread_data.root_comment)
+  end
   -- A missing location must not make the review itself inaccessible. Only
   -- attached threads navigate; detached threads open over the current buffer.
   if anchor.is_attached(thread_data.root_comment) and not jump_to_comment(thread_data.root_comment) then
@@ -686,7 +706,7 @@ function M.list_threads_with_quickfix(sort_mode)
       "%s%s%s",
       thread_count_label(thread_data),
       anchor_label(root_comment),
-      root_comment.comment:match("^[^\n]*") or root_comment.comment
+      thread_text(thread_data)
     )
 
     if #text > 80 then
@@ -734,7 +754,7 @@ function M.list_threads_with_fzf_lua(sort_mode)
   for _, thread_info in ipairs(picker_threads) do
     local root_comment = thread_info.data.root_comment
 
-    local preview_text = root_comment.comment:match("^[^\n]*") or root_comment.comment
+    local preview_text = thread_text(thread_info.data)
     if #preview_text > 50 then
       preview_text = preview_text:sub(1, 47) .. "..."
     end

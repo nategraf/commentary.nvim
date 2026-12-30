@@ -609,7 +609,7 @@ end
 local function resolution(comment, path, status, line_start, line_end, bufnr)
   local resolved = vim.deepcopy(comment)
   resolved.file = type(path or comment.file) == "string" and (path or comment.file) or ""
-  if not utils.is_file_comment(comment) then
+  if utils.has_lines(comment) then
     resolved.line_start = positive_integer(line_start or comment.line_start) and (line_start or comment.line_start) or 1
     resolved.line_end = positive_integer(line_end or comment.line_end) and (line_end or comment.line_end) or resolved.line_start
     resolved.line_end = math.max(resolved.line_start, resolved.line_end)
@@ -869,6 +869,9 @@ end
 ---@param preserve_cache boolean? Keep the current batch's Git path cache
 ---@return table
 function M.resolve(comment, preserve_cache)
+  if utils.is_topic(comment) then
+    return resolution(comment, nil, "topic")
+  end
   if not M.valid(comment) then
     return resolution(comment, nil, "invalid-anchor")
   end

@@ -148,6 +148,11 @@ local defaults = {
       mode = "n",
       key = "<leader>rl",
     },
+    -- Show the pull request and its discussion
+    overview = {
+      mode = "n",
+      key = "<leader>ro",
+    },
     -- Fetch the review comments of the pull request
     fetch = {
       mode = "n",

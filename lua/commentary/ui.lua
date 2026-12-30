@@ -158,7 +158,10 @@ local function setup_file_navigation(buf)
   end
 end
 
-local function configured_key(action)
+--- The key of an action, if it has one.
+---@param action string
+---@return string?
+function M.configured_key(action)
   local keymaps = config.get("keymaps")
   if not keymaps then
     return nil
@@ -176,10 +179,14 @@ end
 ---@param buf integer
 ---@param comment_by_line table<integer, table>
 ---@param redraw fun()? Shows the comments again after staging. Without it, the window closes for that too.
-local function setup_comment_actions(buf, comment_by_line, redraw)
-  vim.b[buf].commentary_comments = vim.tbl_map(function(comment)
-    return { id = comment.id, root = comment.root }
-  end, comment_by_line)
+---@param stay boolean? Keep the window open for every action
+function M.setup_comment_actions(buf, comment_by_line, redraw, stay)
+  -- Not every line has a comment, and a list with gaps cannot be a Vim variable.
+  local by_line = vim.empty_dict()
+  for line, comment in pairs(comment_by_line) do
+    by_line[tostring(line)] = { id = comment.id, root = comment.root }
+  end
+  vim.b[buf].commentary_comments = by_line
   local actions = {
     delete_comment = {
       method = "delete_comment",
@@ -204,7 +211,7 @@ local function setup_comment_actions(buf, comment_by_line, redraw)
   }
 
   for action, action_config in pairs(actions) do
-    local key = configured_key(action)
+    local key = M.configured_key(action)
     if key then
       local method = action_config.method
       vim.keymap.set("n", key, function()
@@ -220,7 +227,7 @@ local function setup_comment_actions(buf, comment_by_line, redraw)
           redraw()
           return
         end
-        close_window(buf)
+        if not stay then close_window(buf) end
         require("commentary")[method](comment)
       end, {
         buffer = buf,
@@ -234,7 +241,7 @@ end
 
 function M.comment_under_cursor()
   local comments = vim.b.commentary_comments
-  local comment = comments and comments[vim.api.nvim_win_get_cursor(0)[1]]
+  local comment = comments and comments[tostring(vim.api.nvim_win_get_cursor(0)[1])]
   return comment and require("commentary.state").get_comment(comment.id, comment.root) or nil
 end
 
@@ -891,7 +898,7 @@ function M.show_comment_list(comments, opts)
   vim.api.nvim_win_set_option(win, "wrap", true)
   vim.api.nvim_win_set_option(win, "linebreak", true)
   enable_wrapped_navigation(buf)
-  setup_comment_actions(buf, comment_by_line, function()
+  M.setup_comment_actions(buf, comment_by_line, function()
     for _, comment in ipairs(comments) do
       local current = require("commentary.state").get_comment(comment.id, comment.root)
       comment.metadata = current and current.metadata
@@ -919,6 +926,6 @@ function M.show_comment_list(comments, opts)
 end
 
 M._enable_wrapped_navigation = enable_wrapped_navigation
-M._setup_comment_actions = setup_comment_actions
+M._setup_comment_actions = M.setup_comment_actions
 
 return M

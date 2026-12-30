@@ -68,7 +68,7 @@ local function read_remote(root, directory, known)
   return {
     version = version,
     pull = { forge = pull.forge, number = pull.number, title = pull.title, url = pull.url, path = pull.path,
-      fetched_at = pull.fetched_at },
+      fetched_at = pull.fetched_at, state = pull.state, base_name = pull.base_name, author = pull.author },
     comments = version ~= known and comments or nil,
     locations = locate(vim.tbl_map(function(comment)
       return vim.tbl_extend("force", comment, { root = root })

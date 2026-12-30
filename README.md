@@ -183,6 +183,7 @@ require('commentary').setup({
     previous_comment = "[r",
     next_comment = "]r",
     list_comments = "<leader>rl",
+    overview = "<leader>ro",
     fetch = "<leader>rg",
     preview = "<leader>rp",
     copy = "<leader>ry",
@@ -318,6 +319,7 @@ end
 | `:CommentaryFileComment`     | `<leader>rf`   | Add a comment on the current file as a whole                |
 | `:CommentaryShowComment`     | `<leader>rs`   | Show comments at cursor position                            |
 | `:CommentaryList [sort]`     | `<leader>rl`   | List threads by `activity` or `file`                         |
+| `:CommentaryOverview`        | `<leader>ro`   | Show the pull request and its discussion                    |
 | `:CommentaryFetch [pull]`    | `<leader>rg`   | Fetch the review comments of a pull request                 |
 | `:CommentaryStage`           | `<leader>ra`   | Stage the comment at the cursor for a review, or unstage it |
 | `:CommentarySubmit`          | `<leader>ru`   | Send the comment at the cursor to the pull request alone    |
@@ -467,6 +469,9 @@ from a fork; or name one, as in `:CommentaryFetch 123`. It needs
 - The threads are cached in `.commentary/remote/`, a file for each pull request, and
   fetched again in the background when they are older than `forge.refresh_seconds`.
   Git ignores that folder, and it can always be deleted. Each worktree has its own.
+- `:CommentaryOverview` (`<leader>ro`) shows the pull request with its description,
+  general comments, and the verdicts and summaries of reviews. Long comments by bots
+  are folded to one line, which `<Tab>` opens. The list has them as one thread.
 - Fetching and placing happens in a background process, so the editor never waits.
 
 To send comments, stage them with `<leader>ra` and finish the review with

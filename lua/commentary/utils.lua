@@ -68,6 +68,10 @@ end
 ---@param comment table
 ---@return string
 function M.display_file(comment)
+  if M.is_topic(comment) then
+    local elsewhere = comment.root and comment.root ~= M.get_project_root()
+    return (comment.title or "Topic") .. (elsewhere and " (" .. vim.fn.fnamemodify(comment.root, ":~:.") .. ")" or "")
+  end
   local file = comment.file or ""
   if not comment.root or file:sub(1, 1) == "/" or comment.root == M.get_project_root() then
     return file
@@ -82,12 +86,26 @@ function M.is_file_comment(comment)
   return comment.scope == "file"
 end
 
+--- Whether a comment is about the work as a whole. It has a title in place of a file.
+---@param comment table
+---@return boolean
+function M.is_topic(comment)
+  return comment.scope == "topic"
+end
+
+--- Whether a comment is about certain lines of a file.
+---@param comment table
+---@return boolean
+function M.has_lines(comment)
+  return not M.is_file_comment(comment) and not M.is_topic(comment)
+end
+
 --- The lines of a comment, for people.
 ---@param comment table
 ---@return string
 function M.line_label(comment)
-  if M.is_file_comment(comment) then
-    return "file"
+  if not M.has_lines(comment) then
+    return M.is_topic(comment) and "topic" or "file"
   end
   if comment.line_start == comment.line_end then
     return tostring(comment.line_start or 0)
@@ -95,14 +113,26 @@ function M.line_label(comment)
   return string.format("%d-%d", comment.line_start or 0, comment.line_end or 0)
 end
 
---- The file and lines of a comment, for people. Without lines if it is about the file.
+--- The file and lines of a comment, for people. Without lines if it has none.
 ---@param comment table
 ---@return string
 function M.location(comment)
-  if M.is_file_comment(comment) then
+  if not M.has_lines(comment) then
     return M.display_file(comment)
   end
   return M.display_file(comment) .. ":" .. M.line_label(comment)
+end
+
+--- The first line of a comment that says something, without most of the markup.
+---@param text string
+---@return string
+function M.gist(text)
+  for line in text:gsub("<!%-%-.-%-%->", ""):gmatch("[^\n]+") do
+    line = line:gsub("!%[[^%]]*%]%([^)]*%)", ""):gsub("%[([^%]]*)%]%([^)]*%)", "%1"):gsub("</?%a[^>]*>", "")
+    line = vim.trim((line:gsub("^[%s#>*-]+", ""):gsub("%*%*", "")))
+    if line:find("[%w\128-\255]") then return line end
+  end
+  return vim.trim(text:match("[^\n]*"))
 end
 
 --- One line that stands for a thread where the user chooses one.
