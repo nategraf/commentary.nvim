@@ -180,6 +180,9 @@ selected. `:CommentaryList file` sorts by file and line instead.
     <C-g>                   Delete the marked threads, or the selected one,
                             with all replies; asks first
 
+In Telescope, the preview starts at the latest comment, with older ones above
+if there is room. <C-u> and <C-d> scroll it.
+
 In the quickfix list, <CR> goes to the code, and threads cannot be deleted.
 
 ==============================================================================

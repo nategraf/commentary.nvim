@@ -417,6 +417,9 @@ line instead. A custom comparator receives thread entries containing `id`,
 first argument should appear above its second. Use `:CommentaryList file` for a
 one-off file-and-line ordering without changing the configured default.
 
+In Telescope, the preview is scrolled to the latest comment of the thread: all of
+it, or its start if it is too long. `<C-u>` and `<C-d>` scroll it.
+
 In Telescope or fzf-lua, press `<C-g>` to delete all marked threads, or the
 current thread if none are marked. This removes each whole thread, including
 all replies. The confirmation lists thread/comment counts and sample locations;

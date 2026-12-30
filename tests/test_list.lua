@@ -355,6 +355,47 @@ T["detached threads open without navigating to a stale source location"] = funct
   MiniTest.expect.equality(vim.api.nvim_get_current_buf(), buf)
 end
 
+T["a thread preview shows the latest comment in full, or else its start"] = function()
+  local old = package.loaded["telescope.previewers"]
+  package.loaded["telescope.previewers"] = { new_buffer_previewer = function(opts) return opts end }
+  local previewer = preview.telescope_thread_previewer()
+  package.loaded["telescope.previewers"] = old
+  local buf = vim.api.nvim_create_buf(false, true)
+  local win = vim.api.nvim_open_win(buf, false, { relative = "editor", row = 0, col = 0, width = 40, height = 12 })
+  local function text(count) return table.concat(vim.fn["repeat"]({ "text" }, count), "\n") end
+  local function visible()
+    return vim.api.nvim_win_call(win, function() return { vim.fn.line("w0"), vim.fn.line("w$") } end)
+  end
+  local function shown(...)
+    local comments = {}
+    for index, body in ipairs({ ... }) do
+      comments[index] = { id = "c" .. index, thread_id = "c1", author = "sam", timestamp = index, comment = body }
+    end
+    previewer.define_preview({ state = { bufnr = buf, winid = win } },
+      { value = { id = "c1", data = { root_comment = table.remove(comments, 1), replies = comments } } })
+    vim.wait(20, function() return false end)
+    return visible()
+  end
+  -- A comment takes three lines more than its text, and three to separate it.
+  MiniTest.expect.equality(shown(text(2)), { 1, 4 })
+  MiniTest.expect.equality(shown(text(20)), { 1, 12 })
+  MiniTest.expect.equality(shown(text(20), text(5)), { 21, 32 })
+  MiniTest.expect.equality(shown(text(20), text(30)), { 26, 37 })
+  -- This one wraps to two rows.
+  MiniTest.expect.equality(shown(text(20), ("wide "):rep(10)), { 18, 28 })
+
+  -- When md-mode.nvim draws, less may fit, but where the user scrolled to stays.
+  local draw = function() vim.api.nvim_exec_autocmds("User", { pattern = "MdModeDraw", data = { buf = buf } }) end
+  shown(text(20), text(5))
+  vim.api.nvim_buf_set_extmark(buf, vim.api.nvim_create_namespace("test"), 29, 0, { virt_lines = { { { "x" } }, { { "y" } } } })
+  draw()
+  MiniTest.expect.equality(visible(), { 23, 32 })
+  vim.api.nvim_win_call(win, function() vim.cmd("normal! gg") end)
+  draw()
+  MiniTest.expect.equality(visible(), { 1, 12 })
+  vim.api.nvim_win_close(win, true)
+end
+
 T["Telescope previews are Markdown that md-mode.nvim recognizes"] = function()
   local old = package.loaded["telescope.previewers"]
   package.loaded["telescope.previewers"] = { new_buffer_previewer = function(opts) return opts end }
